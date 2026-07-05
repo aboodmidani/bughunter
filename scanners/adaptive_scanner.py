@@ -1,0 +1,320 @@
+"""
+Adaptive Scanner - Self-learning module that tries new strategies and remembers what works
+"""
+import json
+import os
+import time
+import httpx
+import subprocess
+import shlex
+from pathlib import Path
+from dataclasses import dataclass, field
+
+
+REGISTRY_PATH = Path.home() / ".config" / "bughunter" / "techniques.json"
+
+
+@dataclass
+class Technique:
+    name: str
+    category: str
+    method: str
+    payload: str
+    success_count: int = 0
+    fail_count: int = 0
+    last_success: str = ""
+    targets: list[str] = field(default_factory=list)
+    notes: str = ""
+
+    @property
+    def reliability(self) -> float:
+        total = self.success_count + self.fail_count
+        return self.success_count / total if total > 0 else 0.0
+
+
+class TechniqueRegistry:
+    def __init__(self):
+        self.techniques: dict[str, Technique] = {}
+        self._load()
+
+    def _load(self):
+        if REGISTRY_PATH.exists():
+            try:
+                data = json.loads(REGISTRY_PATH.read_text())
+                for name, tech in data.items():
+                    self.techniques[name] = Technique(**tech)
+            except Exception:
+                pass
+
+    def _save(self):
+        REGISTRY_PATH.parent.mkdir(parents=True, exist_ok=True)
+        data = {}
+        for name, tech in self.techniques.items():
+            data[name] = {
+                "name": tech.name,
+                "category": tech.category,
+                "method": tech.method,
+                "payload": tech.payload,
+                "success_count": tech.success_count,
+                "fail_count": tech.fail_count,
+                "last_success": tech.last_success,
+                "targets": tech.targets,
+                "notes": tech.notes,
+            }
+        REGISTRY_PATH.write_text(json.dumps(data, indent=2))
+
+    def record_success(self, name: str, category: str, method: str, payload: str, target: str, notes: str = ""):
+        if name not in self.techniques:
+            self.techniques[name] = Technique(
+                name=name, category=category, method=method, payload=payload,
+            )
+        tech = self.techniques[name]
+        tech.success_count += 1
+        tech.last_success = time.strftime("%Y-%m-%d %H:%M:%S")
+        if target not in tech.targets:
+            tech.targets.append(target)
+        if notes:
+            tech.notes = notes
+        self._save()
+
+    def record_failure(self, name: str, category: str, method: str, payload: str):
+        if name not in self.techniques:
+            self.techniques[name] = Technique(
+                name=name, category=category, method=method, payload=payload,
+            )
+        self.techniques[name].fail_count += 1
+        self._save()
+
+    def get_best_techniques(self, category: str = None, min_reliability: float = 0.3) -> list[Technique]:
+        techs = list(self.techniques.values())
+        if category:
+            techs = [t for t in techs if t.category == category]
+        techs = [t for t in techs if t.reliability >= min_reliability]
+        techs.sort(key=lambda t: (t.reliability, t.success_count), reverse=True)
+        return techs
+
+    def get_all_categories(self) -> list[str]:
+        return list(set(t.category for t in self.techniques.values()))
+
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+}
+
+
+class AdaptiveScanner:
+    def __init__(self, timeout: int = 15):
+        self.timeout = timeout
+        self.registry = TechniqueRegistry()
+
+    def _curl(self, url: str, method: str = "GET", headers: dict = None, data: str = None) -> tuple[int, str]:
+        cmd_parts = ["curl", "-s", "-w", "\n%{http_code}", "-X", method, "--max-time", str(self.timeout)]
+        for k, v in (headers or HEADERS).items():
+            cmd_parts.extend(["-H", f"{k}: {v}"])
+        if data:
+            cmd_parts.extend(["-d", data])
+        cmd_parts.append(url)
+        try:
+            result = subprocess.run(cmd_parts, capture_output=True, text=True, timeout=self.timeout + 5)
+            output = result.stdout
+            lines = output.rsplit("\n", 1)
+            if len(lines) == 2:
+                body = lines[0]
+                try:
+                    status = int(lines[1].strip())
+                    return status, body
+                except ValueError:
+                    return 0, output
+            return 0, output
+        except Exception:
+            return 0, ""
+
+    def try_nuclei_with_bypass(self, target: str, template: str = "", nuclei_path: str = "nuclei") -> dict:
+        best_headers = self.registry.get_best_techniques(category="header_bypass", min_reliability=0.5)
+
+        nuclei_cmd = f"{nuclei_path} -u {target} -silent"
+        if template:
+            nuclei_cmd += f" -t {template}"
+
+        if best_headers:
+            for tech in best_headers[:3]:
+                cmd = f'{nuclei_cmd} -H "{tech.payload}"'
+                try:
+                    result = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=120)
+                    if result.returncode == 0 and result.stdout.strip():
+                        self.registry.record_success(
+                            f"nuclei_bypass_{tech.name}", "nuclei_bypass", "nuclei", tech.payload, target
+                        )
+                        return {"success": True, "output": result.stdout, "bypass": tech.name}
+                except Exception:
+                    continue
+
+        try:
+            result = subprocess.run(shlex.split(nuclei_cmd), capture_output=True, text=True, timeout=120)
+            if result.returncode == 0 and result.stdout.strip():
+                return {"success": True, "output": result.stdout, "bypass": "none"}
+        except Exception:
+            pass
+
+        return {"success": False, "output": "", "bypass": ""}
+
+    def try_custom_request(self, target: str, path: str = "/") -> dict:
+        url = f"https://{target}{path}" if not target.startswith("http") else f"{target}{path}"
+
+        techniques = [
+            ("default", HEADERS),
+            ("x_forwarded_for", {**HEADERS, "X-Forwarded-For": "127.0.0.1"}),
+            ("x_real_ip", {**HEADERS, "X-Real-IP": "1.1.1.1"}),
+            ("x_originating", {**HEADERS, "X-Originating-IP": "8.8.8.8"}),
+            ("auth_bypass", {**HEADERS, "Authorization": "Bearer test"}),
+            ("cookie_bypass", {**HEADERS, "Cookie": "session=admin"}),
+            ("referer_bypass", {**HEADERS, "Referer": "https://google.com"}),
+            ("x_forwarded_host", {**HEADERS, "X-Forwarded-Host": "localhost"}),
+            ("custom_ua", {**HEADERS, "User-Agent": "python-requests/2.31.0"}),
+        ]
+
+        for name, headers in techniques:
+            try:
+                status, body = self._curl(url, headers=headers)
+                if status == 200:
+                    self.registry.record_success(
+                        f"header_{name}", "header_bypass", "curl",
+                        json.dumps(headers), target, f"Status {status}, Length {len(body)}"
+                    )
+                    return {"success": True, "status": status, "length": len(body), "technique": name}
+                elif status == 403:
+                    self.registry.record_failure(
+                        f"header_{name}", "header_bypass", "curl", json.dumps(headers)
+                    )
+                elif status > 0:
+                    self.registry.record_failure(
+                        f"header_{name}", "header_bypass", "curl", json.dumps(headers)
+                    )
+            except Exception:
+                self.registry.record_failure(
+                    f"header_{name}", "header_bypass", "curl", json.dumps(headers)
+                )
+
+        return {"success": False, "status": 0, "length": 0, "technique": ""}
+
+    def try_path_traversal(self, target: str) -> dict:
+        url = f"https://{target}" if not target.startswith("http") else target
+
+        paths = [
+            "/robots.txt", "/sitemap.xml", "/.well-known/security.txt",
+            "/.env", "/.git/config", "/.htaccess", "/web.config",
+            "/backup.zip", "/backup.sql", "/dump.sql", "/db.sql",
+            "/admin", "/admin/", "/login", "/wp-admin/",
+            "/.DS_Store", "/Thumbs.db", "/config.php.bak",
+            "/api/", "/api/v1/", "/graphql", "/swagger/",
+            "/debug/", "/console/", "/phpinfo.php",
+            "/server-status", "/server-info",
+            "/.svn/entries", "/.svn/wc.db",
+            "/wp-config.php.bak", "/wp-config.php.old",
+            "/.bash_history", "/.ssh/authorized_keys",
+            "/actuator", "/actuator/env", "/actuator/health",
+        ]
+
+        found = []
+        for path in paths:
+            try:
+                status, body = self._curl(f"{url}{path}")
+                if status == 200 and len(body) > 50:
+                    found.append({"path": path, "status": status, "length": len(body)})
+                    self.registry.record_success(
+                        f"path_{path}", "path_discovery", "curl", path, target,
+                        f"Status {status}, Length {len(body)}"
+                    )
+                elif status in (301, 302, 303, 307, 308):
+                    found.append({"path": path, "status": status, "length": 0, "redirect": True})
+            except Exception:
+                pass
+
+        return {"found": found, "total": len(found)}
+
+    def try_subdomain_takeover(self, target: str) -> dict:
+        cnames = {
+            "amazonaws.com": "AWS S3",
+            "herokuapp.com": "Heroku",
+            "github.io": "GitHub Pages",
+            "gitlab.io": "GitLab Pages",
+            "azurewebsites.net": "Azure",
+            "cloudapp.azure.com": "Azure",
+            "trafficmanager.net": "Azure",
+            "blob.core.windows.net": "Azure",
+            "googleapis.com": "Google",
+            "firebaseapp.com": "Firebase",
+            "netlify.app": "Netlify",
+            "vercel.app": "Vercel",
+            "surge.sh": "Surge",
+            "bitbucket.io": "Bitbucket",
+            "readme.io": "Readme",
+            "ghost.io": "Ghost",
+            "shopify.com": "Shopify",
+            "squarespace.com": "Squarespace",
+            "wordpress.com": "WordPress",
+        }
+
+        try:
+            cmd = f"dig +short {target}"
+            result = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=10)
+            records = result.stdout.strip().split("\n")
+
+            for record in records:
+                for cname, provider in cnames.items():
+                    if cname in record:
+                        return {"vulnerable": True, "provider": provider, "cname": record, "target": target}
+        except Exception:
+            pass
+
+        return {"vulnerable": False, "provider": "", "cname": "", "target": target}
+
+    def analyze_and_learn(self, scan_results: list) -> dict:
+        learnings = {
+            "new_techniques": [],
+            "improved_techniques": [],
+            "failed_techniques": [],
+        }
+
+        for result in scan_results:
+            if not result.get("success", False):
+                continue
+
+            output = result.get("output", "")
+            target = result.get("target", "")
+
+            if "blocked" in output.lower() or "403" in output:
+                continue
+
+            if "vuln" in output.lower() or "critical" in output.lower():
+                technique = result.get("technique", "unknown")
+                self.registry.record_success(
+                    f"learned_{technique}", "learned", "adaptive", output[:200], target,
+                    "Discovered through adaptive scanning"
+                )
+                learnings["new_techniques"].append(technique)
+
+        return learnings
+
+    def get_recommended_strategy(self, target: str, waf_detected: bool = False) -> dict:
+        strategy = {
+            "target": target,
+            "waf_detected": waf_detected,
+            "techniques_to_try": [],
+            "skip_tools": [],
+        }
+
+        if waf_detected:
+            best_bypasses = self.registry.get_best_techniques(category="header_bypass", min_reliability=0.5)
+            strategy["techniques_to_try"] = [
+                {"name": t.name, "payload": t.payload, "reliability": t.reliability}
+                for t in best_bypasses[:5]
+            ]
+
+        best_paths = self.registry.get_best_techniques(category="path_discovery", min_reliability=0.3)
+        strategy["paths_to_check"] = [
+            {"path": t.payload, "reliability": t.reliability}
+            for t in best_paths[:10]
+        ]
+
+        return strategy
