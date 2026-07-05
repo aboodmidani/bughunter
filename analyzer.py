@@ -112,6 +112,48 @@ class Analyzer:
 
         return findings
 
+    def analyze_nuclei_bypass(self, result: ScanResult) -> list[Finding]:
+        if not result.parsed_data:
+            return []
+        findings = []
+        if result.parsed_data.get("success"):
+            findings.append(Finding(
+                title=f"Nuclei bypass succeeded via {result.parsed_data.get('bypass', 'unknown')}",
+                severity="high",
+                score=8,
+                description="Nuclei scan succeeded using WAF bypass technique",
+                target=result.target,
+                evidence=f"Bypass: {result.parsed_data.get('bypass', 'N/A')}",
+                tool="nuclei_bypass",
+            ))
+        output = result.parsed_data.get("output", "")
+        if output:
+            parsed = self._parse_nuclei_output(output)
+            findings.extend(parsed)
+        return findings
+
+    def _parse_nuclei_output(self, output: str) -> list[Finding]:
+        import json
+        findings = []
+        for line in output.strip().split("\n"):
+            if not line.strip():
+                continue
+            try:
+                finding = json.loads(line)
+                severity = finding.get("info", {}).get("severity", "unknown")
+                findings.append(Finding(
+                    title=finding.get("info", {}).get("name", "Nuclei Finding"),
+                    severity=severity,
+                    score=SEVERITY_SCORES.get(severity, 1),
+                    description=finding.get("info", {}).get("description", ""),
+                    target=finding.get("matched-at", ""),
+                    evidence=f"Template: {finding.get('template-id', 'N/A')}",
+                    tool="nuclei_bypass",
+                ))
+            except (json.JSONDecodeError, AttributeError):
+                continue
+        return findings
+
     def analyze_httpx(self, result: ScanResult) -> list[Finding]:
         if not result.parsed_data:
             return []
@@ -215,7 +257,7 @@ class Analyzer:
                 score=0,
                 description=f"Certificate Transparency: {sub}",
                 target=sub,
-                evidence=f"Source: crt.sh",
+                evidence="Source: crt.sh",
                 tool="ct",
             ))
         return findings
@@ -259,7 +301,7 @@ class Analyzer:
                 score=SEVERITY_SCORES.get(severity, 5),
                 description=item.get("description", ""),
                 target=item.get("url", ""),
-                evidence=f"Query: GitHub dork",
+                evidence="Query: GitHub dork",
                 tool="github_dorks",
             ))
         return findings
@@ -392,114 +434,49 @@ class Analyzer:
             return []
         findings = []
 
-        ct_subs = result.parsed_data.get("ct_subdomains", [])
-        for sub in ct_subs[:20]:
-            findings.append(Finding(
-                title="CT Subdomain Discovered",
-                severity="info",
-                score=0,
-                description=f"Certificate Transparency: {sub}",
-                target=sub,
-                evidence="Source: crt.sh",
-                tool="ct",
-            ))
+        ct_data = {"parsed_data": {"ct_subdomains": result.parsed_data.get("ct_subdomains", [])}}
+        findings.extend(self.analyze_ct(ScanResult(tool="ct", target=result.target, command="", output="", raw_output="", duration=0, success=True, parsed_data=ct_data.get("parsed_data", {}))))
 
         dns_data = result.parsed_data.get("dns", {})
-        if result.parsed_data.get("dns", {}).get("zone_transfer"):
-            findings.append(Finding(
-                title="DNS Zone Transfer Possible",
-                severity="critical",
-                score=10,
-                description="DNS zone transfer is enabled - critical misconfiguration",
-                target=result.target,
-                evidence="AXFR transfer successful",
-                tool="dns",
-            ))
-        for finding in dns_data.get("findings", []):
-            findings.append(Finding(
-                title=f"DNS: {finding}",
-                severity="info",
-                score=0,
-                description=finding,
-                target=result.target,
-                evidence=finding,
-                tool="dns",
-            ))
+        findings.extend(self.analyze_dns(ScanResult(tool="dns", target=result.target, command="", output="", raw_output="", duration=0, success=True, parsed_data={"dns": dns_data, "zone_transfer": dns_data.get("zone_transfer", False)})))
 
-        wayback = result.parsed_data.get("wayback", {})
-        for url in wayback.get("interesting_urls", [])[:20]:
-            url_lower = url.lower()
-            severity = "info"
-            if any(x in url_lower for x in ["admin", "login", "panel", "console", "debug"]):
-                severity = "medium"
-            elif any(x in url_lower for x in [".env", ".git", ".bak", ".sql", "backup", "config"]):
-                severity = "high"
-            elif any(x in url_lower for x in ["api", "graphql", "swagger"]):
-                severity = "medium"
-            findings.append(Finding(
-                title="Wayback Historical Endpoint",
-                severity=severity,
-                score=SEVERITY_SCORES.get(severity, 1),
-                description=f"Archived URL: {url}",
-                target=url,
-                evidence="Source: Wayback Machine",
-                tool="wayback",
-            ))
+        wayback_data = result.parsed_data.get("wayback", {})
+        findings.extend(self.analyze_wayback(ScanResult(tool="wayback", target=result.target, command="", output="", raw_output="", duration=0, success=True, parsed_data=wayback_data)))
 
-        github = result.parsed_data.get("github", {})
-        for item in github.get("findings", []):
-            severity = item.get("severity", "medium")
-            findings.append(Finding(
-                title=f"GitHub: {item.get('title', 'Leak')}",
-                severity=severity,
-                score=SEVERITY_SCORES.get(severity, 5),
-                description=item.get("description", ""),
-                target=item.get("url", ""),
-                evidence="Query: GitHub dork",
-                tool="github_dorks",
-            ))
+        github_data = result.parsed_data.get("github", {})
+        findings.extend(self.analyze_github(ScanResult(tool="github", target=result.target, command="", output="", raw_output="", duration=0, success=True, parsed_data=github_data)))
 
-        js = result.parsed_data.get("js_secrets", {})
-        for secret in js.get("secrets", []):
-            severity = secret.get("severity", "medium")
-            findings.append(Finding(
-                title=f"JS Secret: {secret.get('type', 'Unknown')}",
-                severity=severity,
-                score=SEVERITY_SCORES.get(severity, 5),
-                description=f"Secret found in JavaScript: {secret.get('type', '')}",
-                target=secret.get("url", ""),
-                evidence=f"Line: {secret.get('line', '')[:100]}",
-                tool="js_secrets",
-            ))
+        js_data = result.parsed_data.get("js_secrets", {})
+        findings.extend(self.analyze_js(ScanResult(tool="js", target=result.target, command="", output="", raw_output="", duration=0, success=True, parsed_data=js_data)))
 
-        cloud = result.parsed_data.get("cloud", {})
-        for item in cloud.get("findings", []):
-            severity = item.get("severity", "medium")
-            findings.append(Finding(
-                title=f"Cloud: {item.get('provider', '')} {item.get('status', '')}",
-                severity=severity,
-                score=SEVERITY_SCORES.get(severity, 5),
-                description=f"{item.get('provider', '')} bucket '{item.get('bucket', '')}' - {item.get('status', '')}",
-                target=item.get("url", ""),
-                evidence=f"Provider: {item.get('provider', '')}",
-                tool="cloud_buckets",
-            ))
+        cloud_data = result.parsed_data.get("cloud", {})
+        findings.extend(self.analyze_cloud(ScanResult(tool="cloud", target=result.target, command="", output="", raw_output="", duration=0, success=True, parsed_data=cloud_data)))
 
         return findings
 
     def analyze_all(self, results: list[ScanResult]) -> list[Finding]:
         all_findings = []
+        seen = set()
         for result in results:
             if not result.success:
                 continue
 
+            result_id = f"{result.tool}:{result.target}:{result.command}"
+            if result_id in seen:
+                continue
+            seen.add(result_id)
+
             tool = result.tool.lower()
-            if "nmap" in tool:
-                all_findings.extend(self.analyze_nmap(result))
-            elif "nuclei_bypass" in tool:
-                all_findings.extend(self.analyze_nuclei(result))
+            if "nuclei_bypass" in tool:
+                all_findings.extend(self.analyze_nuclei_bypass(result))
             elif "nuclei" in tool:
                 all_findings.extend(self.analyze_nuclei(result))
+            elif "waf_bypass" in tool:
+                all_findings.extend(self.analyze_bypass(result))
+            elif "waf" in tool:
+                all_findings.extend(self.analyze_waf(result))
+            elif "nmap" in tool:
+                all_findings.extend(self.analyze_nmap(result))
             elif "httpx" in tool:
                 all_findings.extend(self.analyze_httpx(result))
             elif "subfinder" in tool:
@@ -516,8 +493,6 @@ class Analyzer:
                 all_findings.extend(self.analyze_js(result))
             elif "cloud" in tool:
                 all_findings.extend(self.analyze_cloud(result))
-            elif "waf" in tool:
-                all_findings.extend(self.analyze_waf(result))
             elif "bypass" in tool:
                 all_findings.extend(self.analyze_bypass(result))
             elif "adaptive" in tool:

@@ -6,6 +6,12 @@ import json
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 CONFIG_DIR = Path.home() / ".config" / "bughunter"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 RESULTS_DIR = Path(__file__).parent / "results"
@@ -85,18 +91,18 @@ class BugHunterConfig:
             with open(CONFIG_FILE) as f:
                 data = json.load(f)
             cfg = cls()
-            if "llm" in data:
-                for k, v in data["llm"].items():
-                    if hasattr(cfg.llm, k):
-                        setattr(cfg.llm, k, v)
-            if "scanner" in data:
-                for k, v in data["scanner"].items():
-                    if hasattr(cfg.scanner, k):
-                        setattr(cfg.scanner, k, v)
-            if "agent" in data:
-                for k, v in data["agent"].items():
-                    if hasattr(cfg.agent, k):
-                        setattr(cfg.agent, k, v)
+            for section_name, section in [("llm", cfg.llm), ("scanner", cfg.scanner), ("agent", cfg.agent)]:
+                if section_name in data:
+                    for k, v in data[section_name].items():
+                        if hasattr(section, k):
+                            current = getattr(section, k)
+                            if isinstance(current, int) and not isinstance(current, bool):
+                                v = int(v)
+                            elif isinstance(current, float):
+                                v = float(v)
+                            elif isinstance(current, bool):
+                                v = bool(v)
+                            setattr(section, k, v)
             return cfg
 
         cfg = cls()
@@ -108,8 +114,13 @@ class BugHunterConfig:
 
     def save(self):
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        with open(CONFIG_FILE, "w") as f:
+        config_path = CONFIG_DIR / "config.json"
+        with open(config_path, "w") as f:
             json.dump(asdict(self), f, indent=2)
+        try:
+            os.chmod(config_path, 0o600)
+        except OSError:
+            pass
 
     def validate(self) -> list[str]:
         errors = []

@@ -171,16 +171,16 @@ class JSSecretScanner:
                 seen.add(url)
                 unique_js_urls.append(url)
 
-        for url in unique_js_urls[:20]:
-            try:
-                with httpx.Client(timeout=self.timeout, follow_redirects=True, verify=False, headers=HEADERS) as client:
+        with httpx.Client(timeout=self.timeout, follow_redirects=True, verify=False, headers=HEADERS) as client:
+            for url in unique_js_urls[:20]:
+                try:
                     resp = client.get(url)
                     if resp.status_code == 200:
                         content = resp.text
                         self._extract_secrets(content, url, result)
                         self._extract_endpoints(content, url, result)
-            except Exception:
-                continue
+                except Exception:
+                    continue
 
         result.total_secrets = len(result.secrets)
         return result

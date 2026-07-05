@@ -135,13 +135,22 @@ def parse_scan_args(args: str) -> dict:
             result["profile"] = parts[i + 1]
             i += 2
         elif part == "--threads" and i + 1 < len(parts):
-            result["flags"]["threads"] = int(parts[i + 1])
+            try:
+                result["flags"]["threads"] = int(parts[i + 1])
+            except ValueError:
+                pass
             i += 2
         elif part == "--timeout" and i + 1 < len(parts):
-            result["flags"]["timeout"] = int(parts[i + 1])
+            try:
+                result["flags"]["timeout"] = int(parts[i + 1])
+            except ValueError:
+                pass
             i += 2
         elif part == "--delay" and i + 1 < len(parts):
-            result["flags"]["delay"] = float(parts[i + 1])
+            try:
+                result["flags"]["delay"] = float(parts[i + 1])
+            except ValueError:
+                pass
             i += 2
         elif part == "--waf":
             result["flags"]["waf"] = True

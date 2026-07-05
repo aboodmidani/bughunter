@@ -17,9 +17,11 @@ from rich.table import Table
 from config import BugHunterConfig, NVIDIA_MODELS, OLLAMA_MODELS
 from agent import BugHunterAgent
 from scanners.profiles import list_profiles, get_profile, parse_scan_args
+from scanners.base import ScanResult
 
 
 console = Console()
+_agent = None
 
 BANNER = (
     "[bold red]"
@@ -150,6 +152,97 @@ def setup_config(config: BugHunterConfig) -> BugHunterConfig:
     return config
 
 
+def dispatch_command(agent: BugHunterAgent, cmd: str, args: str, user_input: str = ""):
+    if cmd in ("quit", "exit", "q", "~"):
+        return "quit"
+    elif cmd == "help":
+        console.print(HELP_TEXT)
+    elif cmd == "shell":
+        cmd_shell(agent)
+    elif cmd == "scan":
+        cmd_scan(agent, args)
+    elif cmd == "chat":
+        msg = user_input[len(cmd):].strip() if user_input else args
+        cmd_chat(agent, msg)
+    elif cmd == "nmap":
+        cmd_nmap(agent, args)
+    elif cmd == "nuclei":
+        cmd_nuclei(agent, args)
+    elif cmd == "nuclei_cve":
+        cmd_nuclei_type(agent, "cve", args)
+    elif cmd == "nuclei_sqli":
+        cmd_nuclei_type(agent, "sqli", args)
+    elif cmd == "nuclei_xss":
+        cmd_nuclei_type(agent, "xss", args)
+    elif cmd == "nuclei_lfi":
+        cmd_nuclei_type(agent, "lfi", args)
+    elif cmd == "nuclei_rce":
+        cmd_nuclei_type(agent, "rce", args)
+    elif cmd == "nuclei_ssrf":
+        cmd_nuclei_type(agent, "ssrf", args)
+    elif cmd == "nuclei_exposure":
+        cmd_nuclei_type(agent, "exposure", args)
+    elif cmd == "nuclei_misconfig":
+        cmd_nuclei_type(agent, "misconfig", args)
+    elif cmd == "nuclei_takeover":
+        cmd_nuclei_type(agent, "takeover", args)
+    elif cmd == "nuclei_logins":
+        cmd_nuclei_type(agent, "default_logins", args)
+    elif cmd == "nuclei_full":
+        cmd_nuclei_type(agent, "full", args)
+    elif cmd == "httpx":
+        cmd_httpx(agent, args)
+    elif cmd == "subfinder":
+        cmd_subfinder(agent, args)
+    elif cmd == "waf":
+        cmd_waf(agent, args)
+    elif cmd == "ct":
+        cmd_ct(agent, args)
+    elif cmd == "dns":
+        cmd_dns(agent, args)
+    elif cmd == "wayback":
+        cmd_wayback(agent, args)
+    elif cmd == "github":
+        cmd_github(agent, args)
+    elif cmd == "js":
+        cmd_js(agent, args)
+    elif cmd == "cloud":
+        cmd_cloud(agent, args)
+    elif cmd == "bypass":
+        cmd_bypass(agent, args)
+    elif cmd == "workflow":
+        cmd_workflow(agent, args)
+    elif cmd == "workflows":
+        cmd_workflows(agent)
+    elif cmd == "profiles":
+        cmd_profiles()
+    elif cmd == "results":
+        cmd_results(agent)
+    elif cmd == "report":
+        cmd_report(agent)
+    elif cmd == "memory":
+        cmd_memory(agent)
+    elif cmd == "config":
+        cmd_config(agent)
+    elif cmd == "model":
+        if args.lower().startswith("primary "):
+            cmd_model_set(agent, "primary", args.split(None, 1)[1] if len(args.split()) > 1 else "")
+        elif args.lower().startswith("fallback "):
+            cmd_model_set(agent, "fallback", args.split(None, 1)[1] if len(args.split()) > 1 else "")
+        elif args.lower() == "test":
+            cmd_model_test(agent)
+        else:
+            cmd_model(agent, args)
+    elif cmd == "test":
+        if args:
+            cmd_chat(agent, user_input or args)
+        else:
+            cmd_model_test(agent)
+    else:
+        cmd_chat(agent, user_input or f"{cmd} {args}".strip())
+    return "ok"
+
+
 def cmd_scan(agent: BugHunterAgent, args: str):
     if not args:
         console.print("[red]Usage: scan <target> [--profile <name>] [--waf] [--live/--no-live] [--threads N] [--timeout S][/]")
@@ -158,9 +251,13 @@ def cmd_scan(agent: BugHunterAgent, args: str):
         parsed = parse_scan_args(args)
         target = parsed["target"]
         if not target:
-            console.print("[red]No target specified.[/]")
+            console.print("[red]No target specified. Usage: scan <target> --profile stealth[/]")
             return
         live_check = parsed["flags"].get("live", True)
+        if "threads" in parsed["flags"]:
+            agent.config.scanner.concurrent_scans = parsed["flags"]["threads"]
+        if "timeout" in parsed["flags"]:
+            agent.config.scanner.scan_timeout = parsed["flags"]["timeout"]
         agent.start_scan(target, profile_name=parsed["profile"], live_check=live_check)
     except KeyboardInterrupt:
         console.print("\n[yellow]Scan interrupted by user.[/]")
@@ -196,12 +293,6 @@ def cmd_shell(agent: BugHunterAgent):
         if not user_input.strip():
             continue
 
-        if user_input.strip() in ("exit", "quit", "~", "q"):
-            console.print("[dim]Saving memory...[/]")
-            agent.memory.save()
-            console.print("[dim]Leaving session mode.[/]")
-            break
-
         parts = user_input.split(None, 2)
         cmd = parts[0].lower()
 
@@ -212,92 +303,11 @@ def cmd_shell(agent: BugHunterAgent):
         else:
             args = f"{parts[1]} {parts[2]}"
 
-        if cmd in ("quit", "exit", "q", "~"):
-            console.print("[dim]Saving memory...[/]")
+        result = dispatch_command(agent, cmd, args, user_input)
+        if result == "quit":
             agent.memory.save()
             console.print("[dim]Leaving session mode.[/]")
             break
-        elif cmd == "help":
-            console.print(HELP_TEXT)
-        elif cmd == "chat":
-            cmd_chat(agent, args)
-        elif cmd == "scan":
-            cmd_scan(agent, args)
-        elif cmd == "nmap":
-            cmd_nmap(agent, args)
-        elif cmd == "nuclei":
-            cmd_nuclei(agent, args)
-        elif cmd == "nuclei_cve":
-            cmd_nuclei_type(agent, "cve", args)
-        elif cmd == "nuclei_sqli":
-            cmd_nuclei_type(agent, "sqli", args)
-        elif cmd == "nuclei_xss":
-            cmd_nuclei_type(agent, "xss", args)
-        elif cmd == "nuclei_lfi":
-            cmd_nuclei_type(agent, "lfi", args)
-        elif cmd == "nuclei_rce":
-            cmd_nuclei_type(agent, "rce", args)
-        elif cmd == "nuclei_ssrf":
-            cmd_nuclei_type(agent, "ssrf", args)
-        elif cmd == "nuclei_exposure":
-            cmd_nuclei_type(agent, "exposure", args)
-        elif cmd == "nuclei_misconfig":
-            cmd_nuclei_type(agent, "misconfig", args)
-        elif cmd == "nuclei_takeover":
-            cmd_nuclei_type(agent, "takeover", args)
-        elif cmd == "nuclei_logins":
-            cmd_nuclei_type(agent, "default_logins", args)
-        elif cmd == "nuclei_full":
-            cmd_nuclei_type(agent, "full", args)
-        elif cmd == "httpx":
-            cmd_httpx(agent, args)
-        elif cmd == "subfinder":
-            cmd_subfinder(agent, args)
-        elif cmd == "waf":
-            cmd_waf(agent, args)
-        elif cmd == "ct":
-            cmd_ct(agent, args)
-        elif cmd == "dns":
-            cmd_dns(agent, args)
-        elif cmd == "wayback":
-            cmd_wayback(agent, args)
-        elif cmd == "github":
-            cmd_github(agent, args)
-        elif cmd == "js":
-            cmd_js(agent, args)
-        elif cmd == "cloud":
-            cmd_cloud(agent, args)
-        elif cmd == "bypass":
-            cmd_bypass(agent, args)
-        elif cmd == "workflow":
-            cmd_workflow(agent, args)
-        elif cmd == "workflows":
-            cmd_workflows(agent)
-        elif cmd == "profiles":
-            cmd_profiles()
-        elif cmd == "results":
-            cmd_results(agent)
-        elif cmd == "report":
-            cmd_report(agent)
-        elif cmd == "memory":
-            cmd_memory(agent)
-        elif cmd == "config":
-            cmd_config(agent)
-        elif cmd == "model":
-            if args.lower().startswith("primary "):
-                cmd_model_set(agent, "primary", args.split(None, 1)[1] if len(args.split()) > 1 else "")
-            elif args.lower().startswith("fallback "):
-                cmd_model_set(agent, "fallback", args.split(None, 1)[1] if len(args.split()) > 1 else "")
-            elif args.lower() == "test":
-                cmd_model_test(agent)
-            else:
-                cmd_model(agent, args)
-        elif cmd == "test":
-            if args:
-                cmd_chat(agent, user_input)
-            else:
-                cmd_model_test(agent)
-        else:
             cmd_chat(agent, user_input)
 
 
@@ -407,8 +417,6 @@ def cmd_waf(agent: BugHunterAgent, args: str):
         else:
             console.print("[green]No WAF detected on target.[/]")
 
-        from scanners.base import ScanResult
-        import json
         scan_result = ScanResult(
             tool="waf_detect", target=args, command=f"waf {args}",
             output=f"WAF: {result.waf_name}" if result.detected else "No WAF",
@@ -436,7 +444,6 @@ def cmd_ct(agent: BugHunterAgent, args: str):
                 console.print(f"  [dim]... and {len(subdomains) - 30} more[/]")
         else:
             console.print("[yellow]No subdomains found in CT logs[/]")
-        from scanners.base import ScanResult
         scan_result = ScanResult(
             tool="ct", target=args, command=f"ct {args}",
             output=f"Found {len(subdomains)} subdomains via CT logs",
@@ -485,8 +492,6 @@ def cmd_dns(agent: BugHunterAgent, args: str):
         if zone_transfer:
             console.print("\n[bold red]ZONE TRANSFER POSSIBLE![/] This is a critical misconfiguration.")
 
-        from scanners.base import ScanResult
-        import json
         scan_result = ScanResult(
             tool="dns", target=args, command=f"dns {args}",
             output=json.dumps(result.__dict__, default=str),
@@ -519,8 +524,6 @@ def cmd_wayback(agent: BugHunterAgent, args: str):
         else:
             console.print("[yellow]No historical URLs found[/]")
 
-        from scanners.base import ScanResult
-        import json
         scan_result = ScanResult(
             tool="wayback", target=args, command=f"wayback {args}",
             output=f"Found {result.total_found} URLs, {len(result.interesting_urls)} interesting",
@@ -553,8 +556,6 @@ def cmd_github(agent: BugHunterAgent, args: str):
         else:
             console.print("[yellow]No leaked secrets found on GitHub[/]")
 
-        from scanners.base import ScanResult
-        import json
         scan_result = ScanResult(
             tool="github_dorks", target=args, command=f"github {args}",
             output=f"Found {result.total_found} potential leaks",
@@ -592,8 +593,6 @@ def cmd_js(agent: BugHunterAgent, args: str):
             for ep in result.endpoints[:20]:
                 console.print(f"  [dim]{ep}[/]")
 
-        from scanners.base import ScanResult
-        import json
         scan_result = ScanResult(
             tool="js_secrets", target=args, command=f"js {args}",
             output=f"Found {result.total_secrets} secrets, {len(result.endpoints)} endpoints",
@@ -626,8 +625,6 @@ def cmd_cloud(agent: BugHunterAgent, args: str):
         else:
             console.print("[yellow]No accessible cloud buckets found[/]")
 
-        from scanners.base import ScanResult
-        import json
         scan_result = ScanResult(
             tool="cloud_buckets", target=args, command=f"cloud {args}",
             output=f"Found {result.total_found} accessible buckets",
@@ -669,8 +666,6 @@ def cmd_bypass(agent: BugHunterAgent, args: str):
                 status = "[green]PASS[/]" if r.success else "[red]BLOCK[/]"
                 console.print(f"  {status} [{r.status_code}] {r.technique}")
 
-        from scanners.base import ScanResult as SR
-        import json
         scan_result = SR(
             tool="waf_bypass", target=args, command=f"bypass {args}",
             output=f"Tried {result.techniques_tried}, {result.techniques_succeeded} succeeded",
@@ -710,7 +705,6 @@ def cmd_workflow(agent: BugHunterAgent, args: str):
             title="[bold]Workflow Result[/]",
             border_style="green",
         ))
-        from scanners.base import ScanResult
         scan_result = ScanResult(
             tool="workflow", target=target, command=f"workflow {workflow_name} {target}",
             output=result.summary,
@@ -851,7 +845,7 @@ def cmd_config(agent: BugHunterAgent):
     if agent.config.llm.provider == "nvidia":
         table.add_row("Primary Model", agent.config.llm.nvidia_model)
         table.add_row("Fallback Model", agent.config.llm.nvidia_fallback_model)
-        key_display = agent.config.llm.nvidia_api_key[:12] + "..." if agent.config.llm.nvidia_api_key else "NOT SET"
+        key_display = agent.config.llm.nvidia_api_key[:12] + "..." if len(agent.config.llm.nvidia_api_key) > 12 else "***" if agent.config.llm.nvidia_api_key else "NOT SET"
         table.add_row("API Key", key_display)
     else:
         table.add_row("Primary Model", agent.config.llm.ollama_model)
@@ -928,12 +922,10 @@ def cmd_model_test(agent: BugHunterAgent):
 
 
 def signal_handler(sig, frame):
-    console.print("\n[dim]Saving memory and goodbye![/]")
-    try:
-        if 'agent' in dir():
-            agent.memory.save()
-    except Exception:
-        pass
+    console.print("\n[dim]Saving memory...[/]")
+    if _agent:
+        _agent.memory.save()
+    console.print("[dim]Goodbye![/]")
     sys.exit(0)
 
 

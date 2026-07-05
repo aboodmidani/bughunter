@@ -138,9 +138,9 @@ class AdaptiveScanner:
 
         if best_headers:
             for tech in best_headers[:3]:
-                cmd = f'{nuclei_cmd} -H "{tech.payload}"'
+                cmd_list = shlex.split(nuclei_cmd) + ["-H", tech.payload]
                 try:
-                    result = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=120)
+                    result = subprocess.run(cmd_list, capture_output=True, text=True, timeout=120)
                     if result.returncode == 0 and result.stdout.strip():
                         self.registry.record_success(
                             f"nuclei_bypass_{tech.name}", "nuclei_bypass", "nuclei", tech.payload, target
