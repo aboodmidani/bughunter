@@ -6,6 +6,7 @@ import sys
 import os
 import signal
 import json
+import importlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from rich.console import Console
@@ -239,7 +240,7 @@ def dispatch_command(agent: BugHunterAgent, cmd: str, args: str, user_input: str
         else:
             cmd_model_test(agent)
     else:
-        cmd_chat(agent, user_input or f"{cmd} {args}".strip())
+        console.print(f"[yellow]Unknown command: {cmd}. Type 'help' for available commands.[/]")
     return "ok"
 
 
@@ -254,10 +255,6 @@ def cmd_scan(agent: BugHunterAgent, args: str):
             console.print("[red]No target specified. Usage: scan <target> --profile stealth[/]")
             return
         live_check = parsed["flags"].get("live", True)
-        if "threads" in parsed["flags"]:
-            agent.config.scanner.concurrent_scans = parsed["flags"]["threads"]
-        if "timeout" in parsed["flags"]:
-            agent.config.scanner.scan_timeout = parsed["flags"]["timeout"]
         agent.start_scan(target, profile_name=parsed["profile"], live_check=live_check)
     except KeyboardInterrupt:
         console.print("\n[yellow]Scan interrupted by user.[/]")
@@ -287,6 +284,7 @@ def cmd_shell(agent: BugHunterAgent):
         try:
             user_input = Prompt.ask("[bold red]BugHunter:[/]")
         except (KeyboardInterrupt, EOFError):
+            agent.memory.save()
             console.print("\n[dim]Leaving session mode.[/]")
             break
 
@@ -400,7 +398,10 @@ def cmd_waf(agent: BugHunterAgent, args: str):
         console.print("[red]Usage: waf <target>[/]")
         return
     try:
+        import time
+        start = time.time()
         result = agent.waf.detect(args)
+        duration = time.time() - start
         agent.waf_result = result
         agent.target = args
         if result.detected:
@@ -419,7 +420,7 @@ def cmd_waf(agent: BugHunterAgent, args: str):
         scan_result = ScanResult(
             tool="waf_detect", target=args, command=f"waf {args}",
             output=f"WAF: {result.waf_name}" if result.detected else "No WAF",
-            raw_output="", duration=0, success=True,
+            raw_output="", duration=duration, success=True,
             parsed_data={"waf": result.__dict__},
         )
         agent.scan_results.append(scan_result)

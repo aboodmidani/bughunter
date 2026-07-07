@@ -115,12 +115,19 @@ class BugHunterConfig:
     def save(self):
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         config_path = CONFIG_DIR / "config.json"
-        with open(config_path, "w") as f:
-            json.dump(asdict(self), f, indent=2)
+        import tempfile
+        fd, tmp_path = tempfile.mkstemp(dir=str(CONFIG_DIR), suffix=".tmp")
         try:
-            os.chmod(config_path, 0o600)
-        except OSError:
-            pass
+            with os.fdopen(fd, "w") as f:
+                json.dump(asdict(self), f, indent=2)
+            os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, config_path)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
 
     def validate(self) -> list[str]:
         errors = []

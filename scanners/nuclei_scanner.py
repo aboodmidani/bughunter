@@ -2,13 +2,15 @@
 Nuclei Scanner Module - Template-based vulnerability scanning
 """
 import json
+import shlex
 from scanners.base import BaseScanner, ScanResult
 
 
 class NucleiScanner(BaseScanner):
     def scan(self, target: str, severity: str = "info,low,medium,high,critical",
              templates: str = "", extra_args: str = "") -> ScanResult:
-        args = f"-u {target} -severity {severity} -jsonl -silent -timeout 10 -retries 2 {extra_args}"
+        safe_target = shlex.quote(target)
+        args = f"-u {safe_target} -severity {severity} -jsonl -silent -timeout 10 -retries 2 {extra_args}"
         if templates:
             args += f" -t {templates}"
         result = self._run(args, target=target)
@@ -24,7 +26,8 @@ class NucleiScanner(BaseScanner):
         return result
 
     def scan_with_tags(self, target: str, tags: str, severity: str = "low,medium,high,critical") -> ScanResult:
-        args = f"-u {target} -tags {tags} -severity {severity} -jsonl -silent -timeout 10"
+        safe_target = shlex.quote(target)
+        args = f"-u {safe_target} -tags {tags} -severity {severity} -jsonl -silent -timeout 10"
         result = self._run(args, target=target)
         if result.success:
             result.parsed_data = self._parse_output(result.raw_output)
@@ -64,7 +67,8 @@ class NucleiScanner(BaseScanner):
         return self.scan_with_tags(target, tags="default-login", severity="medium,high,critical")
 
     def full_scan(self, target: str) -> ScanResult:
-        args = f"-u {target} -severity info,low,medium,high,critical -jsonl -silent -timeout 10 -retries 2 -tags cve,exposure,misconfig,sqli,xss,lfi,rce,ssrf,takeover,default-login,tech,panel,wordpress,joomla,drupal,apache,nginx,php"
+        safe_target = shlex.quote(target)
+        args = f"-u {safe_target} -severity info,low,medium,high,critical -jsonl -silent -timeout 10 -retries 2 -tags cve,exposure,misconfig,sqli,xss,lfi,rce,ssrf,takeover,default-login,tech,panel,wordpress,joomla,drupal,apache,nginx,php"
         result = self._run(args, target=target)
         if result.success:
             result.parsed_data = self._parse_output(result.raw_output)
@@ -88,10 +92,17 @@ class NucleiScanner(BaseScanner):
                 continue
             try:
                 finding = json.loads(line)
-                severity = finding.get("info", {}).get("severity", "unknown").lower()
+                severity = finding.get("info", {}).get("severity", "unknown")
+                if isinstance(severity, str):
+                    severity = severity.lower()
+                else:
+                    severity = "unknown"
                 tags = finding.get("info", {}).get("tags", [])
-                if isinstance(tags, str):
-                    tags = [t.strip() for t in tags.split(",")]
+                if not isinstance(tags, list):
+                    if isinstance(tags, str):
+                        tags = [t.strip() for t in tags.split(",")]
+                    else:
+                        tags = []
 
                 vuln_entry = {
                     "template_id": finding.get("template-id", ""),

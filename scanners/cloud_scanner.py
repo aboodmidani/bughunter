@@ -68,14 +68,6 @@ class CloudBucketScanner:
                     status="listed" if is_listed else "exists",
                     severity="critical" if is_listed else "medium",
                 )
-            elif resp.status_code == 403:
-                return CloudFinding(
-                    provider="AWS S3",
-                    bucket_name=bucket,
-                    url=url,
-                    status="private",
-                    severity="info",
-                )
         except Exception:
             pass
         return None

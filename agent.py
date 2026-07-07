@@ -210,9 +210,11 @@ class BugHunterAgent:
 
     def _add_message(self, role: str, content: str):
         self.conversation.append({"role": role, "content": content})
+        if len(self.conversation) > 20:
+            self.conversation = self.conversation[-20:]
 
     def _get_messages(self) -> list[dict]:
-        return [{"role": "system", "content": SYSTEM_PROMPT}] + self.conversation
+        return [{"role": "system", "content": SYSTEM_PROMPT}] + self.conversation[-10:]
 
     def _get_full_context(self) -> str:
         context_parts = []
@@ -235,7 +237,8 @@ class BugHunterAgent:
             context_parts.append(f"Tools already ran this session: {', '.join(self.tools_ran_this_session)}")
 
         if self.scan_results:
-            self.analyzer.analyze_all(self.scan_results)
+            if not self.analyzer.findings:
+                self.analyzer.analyze_all(self.scan_results)
             analyzer_context = self.analyzer.get_context_for_llm()
             if analyzer_context and analyzer_context != "No findings yet.":
                 context_parts.append(analyzer_context)

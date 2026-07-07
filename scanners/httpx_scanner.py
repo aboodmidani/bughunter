@@ -3,12 +3,14 @@ HTTPX Scanner Module - Web probing and technology detection
 """
 import json
 import os
+import shlex
 from scanners.base import BaseScanner, ScanResult
 
 
 class HttpxScanner(BaseScanner):
     def probe(self, target: str, extra_args: str = "") -> ScanResult:
-        args = f"-u {target} -json -silent -status-code -title -tech-detect -follow-redirects {extra_args}"
+        safe_target = shlex.quote(target)
+        args = f"-u {safe_target} -json -silent -status-code -title -tech-detect -follow-redirects {extra_args}"
         result = self._run(args, target=target)
         if result.success:
             result.parsed_data = self._parse_output(result.raw_output)
@@ -22,7 +24,8 @@ class HttpxScanner(BaseScanner):
         return result
 
     def full_probe(self, target: str) -> ScanResult:
-        args = (f"-u {target} -json -silent -status-code -title -tech-detect "
+        safe_target = shlex.quote(target)
+        args = (f"-u {safe_target} -json -silent -status-code -title -tech-detect "
                 f"-follow-redirects -content-length -content-type -web-server "
                 f"-cdn -ipv4 -ipv6 -extract-title")
         result = self._run(args, target=target)

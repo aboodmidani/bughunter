@@ -2,12 +2,15 @@
 Nmap Scanner Module
 """
 import re
+import shlex
 from scanners.base import BaseScanner, ScanResult
 
 
 class NmapScanner(BaseScanner):
     def scan(self, target: str, args: str = "-sV -sC -O --open", extra_args: str = "") -> ScanResult:
-        full_args = f"{args} {extra_args} {target}".strip()
+        safe_target = shlex.quote(target)
+        safe_extra = shlex.quote(extra_args) if extra_args else ""
+        full_args = f"{args} {safe_extra} {safe_target}".strip()
         result = self._run(full_args, target=target)
         if result.success:
             result.parsed_data = self._parse_output(result.raw_output)
@@ -62,10 +65,10 @@ class NmapScanner(BaseScanner):
                 if current_host:
                     current_host["ports"].append(port_info)
 
-            if "OS" in line and line not in parsed["os_detection"]:
+            if re.match(r"OS details?:", line) and line not in parsed["os_detection"]:
                 parsed["os_detection"].append(line)
 
-            vuln_indicators = ["VULNERABLE", "vuln", "CVE-", "EXPLOIT"]
+            vuln_indicators = ["VULNERABLE", "CVE-", "EXPLOIT"]
             if any(ind in line for ind in vuln_indicators):
                 parsed["vulnerabilities"].append(line)
 

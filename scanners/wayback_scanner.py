@@ -76,10 +76,12 @@ class WaybackScanner:
         return []
 
     def _try_web_fallback(self, domain: str) -> list[str]:
+        import datetime
+        current_year = datetime.datetime.now().year
         urls = []
         for prefix in [f"https://www.{domain}", f"https://{domain}"]:
             try:
-                wayback_url = f"https://web.archive.org/web/2024/{prefix}/"
+                wayback_url = f"https://web.archive.org/web/{current_year}/{prefix}/"
                 with httpx.Client(timeout=20, follow_redirects=True, headers=HEADERS) as client:
                     resp = client.get(wayback_url)
                     if resp.status_code == 200:

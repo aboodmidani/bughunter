@@ -84,7 +84,6 @@ class LLMProvider:
             if self._fallback_model and self._fallback_model != self._active_model:
                 try:
                     result = self._try_with_retry(self._fallback_model, messages, temp, tokens, retries=2)
-                    self._active_model = self._fallback_model
                     return result
                 except Exception:
                     raise primary_err
@@ -103,21 +102,23 @@ class LLMProvider:
                 stream=True,
             )
             for chunk in stream:
-                if chunk.choices[0].delta.content:
+                if chunk.choices and chunk.choices[0].delta.content:
                     yield chunk.choices[0].delta.content
         except Exception as primary_err:
             if self._fallback_model and self._fallback_model != self._active_model:
-                stream = self.client.chat.completions.create(
-                    model=self._fallback_model,
-                    messages=messages,
-                    temperature=temp,
-                    max_tokens=tokens,
-                    stream=True,
-                )
-                self._active_model = self._fallback_model
-                for chunk in stream:
-                    if chunk.choices[0].delta.content:
-                        yield chunk.choices[0].delta.content
+                try:
+                    stream = self.client.chat.completions.create(
+                        model=self._fallback_model,
+                        messages=messages,
+                        temperature=temp,
+                        max_tokens=tokens,
+                        stream=True,
+                    )
+                    for chunk in stream:
+                        if chunk.choices and chunk.choices[0].delta.content:
+                            yield chunk.choices[0].delta.content
+                except Exception:
+                    raise primary_err
             else:
                 raise primary_err
 

@@ -169,10 +169,6 @@ def parse_scan_args(args: str) -> dict:
             i += 1
         else:
             result["extra_args"] += f" {part}"
-            if i + 1 < len(parts) and not parts[i + 1].startswith("-"):
-                result["extra_args"] += f" {parts[i + 1]}"
-                i += 2
-            else:
-                i += 1
+            i += 1
 
     return result

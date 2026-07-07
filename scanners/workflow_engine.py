@@ -332,6 +332,7 @@ class WorkflowEngine:
                 summary=f"Unknown workflow: {workflow_name}. Available: {', '.join(self.workflows.keys())}",
             )
 
+        saved_target = getattr(self.agent, 'target', None)
         self.agent.target = target
         steps = self.workflows[workflow_name]
         context = {"target": target, "completed_steps": []}
@@ -339,16 +340,25 @@ class WorkflowEngine:
 
         console.print(f"\n[bold green]Running workflow: {workflow_name}[/] for [bold]{target}[/]\n")
 
-        for step in steps:
-            step_result = self._execute_step(step, context)
-            if step_result:
-                result.steps_executed.append(step.name)
-                context["completed_steps"].append(step.name)
-                result.findings[step.name] = step_result
-                status = "[green]OK[/]"
-                console.print(f"  {status} - {step.description}")
+        try:
+            for step in steps:
+                step_result = self._execute_step(step, context)
+                if step_result:
+                    result.steps_executed.append(step.name)
+                    context["completed_steps"].append(step.name)
+                    result.findings[step.name] = step_result
+                    status = "[green]OK[/]"
+                    console.print(f"  {status} - {step.description}")
             else:
                 result.steps_skipped.append(step.name)
+        finally:
+            if saved_target is not None:
+                self.agent.target = saved_target
+            elif hasattr(self.agent, 'target'):
+                try:
+                    del self.agent.target
+                except AttributeError:
+                    pass
 
         summary_parts = []
         for step_name, finding in result.findings.items():

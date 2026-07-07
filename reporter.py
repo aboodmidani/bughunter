@@ -2,6 +2,7 @@
 Reporter Module - Generates reports from findings
 """
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from analyzer import Finding, Analyzer
@@ -11,7 +12,7 @@ from config import RESULTS_DIR
 class Reporter:
     def __init__(self, analyzer: Analyzer, target: str):
         self.analyzer = analyzer
-        self.target = target
+        self.target = re.sub(r'[^a-zA-Z0-9._-]', '_', target)
         self.timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     def save_json(self) -> Path:
@@ -41,7 +42,7 @@ class Reporter:
         }
 
         with open(filename, "w") as f:
-            json.dump(report, f, indent=2)
+            json.dump(report, f, indent=2, ensure_ascii=False)
         return filename
 
     def save_markdown(self) -> Path:

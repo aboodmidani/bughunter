@@ -2,26 +2,30 @@
 Subdomain Discovery Scanner using Subfinder
 """
 import json
+import shlex
 from scanners.base import BaseScanner, ScanResult
 
 
 class SubdomainScanner(BaseScanner):
     def enumerate(self, domain: str, extra_args: str = "") -> ScanResult:
-        args = f"-d {domain} -silent -json {extra_args}"
+        safe_domain = shlex.quote(domain)
+        args = f"-d {safe_domain} -silent -json {extra_args}"
         result = self._run(args, target=domain)
         if result.success:
             result.parsed_data = self._parse_output(result.raw_output)
         return result
 
     def enumerate_recursive(self, domain: str) -> ScanResult:
-        args = f"-d {domain} -recursive -silent -json"
+        safe_domain = shlex.quote(domain)
+        args = f"-d {safe_domain} -recursive -silent -json"
         result = self._run(args, target=domain)
         if result.success:
             result.parsed_data = self._parse_output(result.raw_output)
         return result
 
     def enumerate_all_sources(self, domain: str, extra_args: str = "") -> ScanResult:
-        args = f"-d {domain} -all -silent -json {extra_args}"
+        safe_domain = shlex.quote(domain)
+        args = f"-d {safe_domain} -all -silent -json {extra_args}"
         result = self._run(args, target=domain)
         if result.success:
             result.parsed_data = self._parse_output(result.raw_output)

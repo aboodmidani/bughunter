@@ -21,6 +21,7 @@ class JSSecret:
 class JSResult:
     secrets: list[JSSecret] = field(default_factory=list)
     endpoints: list[str] = field(default_factory=list)
+    _endpoint_set: set = field(default_factory=set)
     total_secrets: int = 0
 
 
@@ -207,5 +208,6 @@ class JSSecretScanner:
         for pattern in ENDPOINT_PATTERNS:
             for match in re.finditer(pattern, content):
                 endpoint = match.group(1) if match.lastindex else match.group(0)
-                if endpoint and len(endpoint) > 5 and endpoint not in result.endpoints:
+                if endpoint and len(endpoint) > 5 and endpoint not in result._endpoint_set:
+                    result._endpoint_set.add(endpoint)
                     result.endpoints.append(endpoint)
