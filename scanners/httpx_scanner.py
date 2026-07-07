@@ -2,6 +2,7 @@
 HTTPX Scanner Module - Web probing and technology detection
 """
 import json
+import os
 from scanners.base import BaseScanner, ScanResult
 
 
@@ -30,7 +31,8 @@ class HttpxScanner(BaseScanner):
         return result
 
     def screenshot(self, target: str, output_dir: str = "/tmp/bughunter_screenshots") -> ScanResult:
-        args = f"-u {target} -silent -screenshot -o {output_dir}"
+        safe_dir = os.path.basename(output_dir)
+        args = f"-u {target} -silent -screenshot -o /tmp/{safe_dir}"
         return self._run(args, target=target)
 
     def _parse_output(self, output: str) -> dict:

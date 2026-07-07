@@ -308,7 +308,6 @@ def cmd_shell(agent: BugHunterAgent):
             agent.memory.save()
             console.print("[dim]Leaving session mode.[/]")
             break
-            cmd_chat(agent, user_input)
 
 
 def cmd_nmap(agent: BugHunterAgent, args: str):
@@ -666,7 +665,7 @@ def cmd_bypass(agent: BugHunterAgent, args: str):
                 status = "[green]PASS[/]" if r.success else "[red]BLOCK[/]"
                 console.print(f"  {status} [{r.status_code}] {r.technique}")
 
-        scan_result = SR(
+        scan_result = ScanResult(
             tool="waf_bypass", target=args, command=f"bypass {args}",
             output=f"Tried {result.techniques_tried}, {result.techniques_succeeded} succeeded",
             raw_output="", duration=0, success=True,
@@ -949,6 +948,8 @@ def main():
 
     console.print("[bold green]Testing LLM connection...[/]")
     agent = BugHunterAgent(config)
+    global _agent
+    _agent = agent
     try:
         ok, msg = agent.llm.test_connection()
         if ok:

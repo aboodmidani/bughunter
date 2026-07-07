@@ -101,7 +101,7 @@ class BugHunterConfig:
                             elif isinstance(current, float):
                                 v = float(v)
                             elif isinstance(current, bool):
-                                v = bool(v)
+                                v = v if isinstance(v, bool) else str(v).lower() in ("true", "1", "yes", "on")
                             setattr(section, k, v)
             return cfg
 

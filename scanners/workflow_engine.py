@@ -3,6 +3,7 @@ Workflow Engine - Chains tools together into intelligent pipelines
 Instead of isolated tools, workflows connect detection → bypass → exploitation
 """
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from typing import Optional
@@ -269,10 +270,17 @@ class WorkflowEngine:
         elif step.tool == "httpx":
             subs = context.get("subdomains", [])
             targets = [self.agent.target] + [s.get("host", "") for s in subs[:50] if s.get("host")]
-            probe_file = "/tmp/bughunter_targets.txt"
-            with open(probe_file, "w") as f:
-                f.write("\n".join(targets))
-            result = self.agent.httpx.probe_list(probe_file)
+            import tempfile
+            probe_fd, probe_file = tempfile.mkstemp(prefix="bughunter_targets_", suffix=".txt")
+            try:
+                with os.fdopen(probe_fd, "w") as f:
+                    f.write("\n".join(targets))
+                result = self.agent.httpx.probe_list(probe_file)
+            finally:
+                try:
+                    os.unlink(probe_file)
+                except OSError:
+                    pass
             if result.success:
                 live = result.parsed_data.get("total_probes", 0)
                 context["live_host_count"] = live

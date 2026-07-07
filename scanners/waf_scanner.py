@@ -44,9 +44,9 @@ class WAFScanner(BaseScanner):
     def detect(self, target: str) -> WAFResult:
         url = target if target.startswith("http") else f"https://{target}"
 
-        result = self._run(f"-sI {url}", target=target)
+        result = self._run("-sI " + shlex.quote(url), target=target)
         if not result.success:
-            result = self._run(f"-I {url}", target=target)
+            result = self._run("-I " + shlex.quote(url), target=target)
 
         evidence = []
         detected_waf = None
@@ -63,10 +63,9 @@ class WAFScanner(BaseScanner):
                 break
 
         if not detected_waf:
-            detect_cmd = f"curl -sI -o /dev/null -w '%{{http_code}}' {url}"
             try:
                 curl_result = subprocess.run(
-                    shlex.split(detect_cmd),
+                    ["curl", "-sI", "-o", "/dev/null", "-w", "%{http_code}", url],
                     capture_output=True,
                     text=True,
                     timeout=10,
@@ -86,9 +85,9 @@ class WAFScanner(BaseScanner):
             ]
             for payload, desc in test_payloads:
                 try:
-                    probe_cmd = f"curl -s -o /dev/null -w '%{{http_code}}' '{url}?test={payload}'"
                     probe_result = subprocess.run(
-                        shlex.split(probe_cmd),
+                        ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
+                         f"{url}?test={payload}"],
                         capture_output=True,
                         text=True,
                         timeout=10,

@@ -132,13 +132,13 @@ class AdaptiveScanner:
     def try_nuclei_with_bypass(self, target: str, template: str = "", nuclei_path: str = "nuclei") -> dict:
         best_headers = self.registry.get_best_techniques(category="header_bypass", min_reliability=0.5)
 
-        nuclei_cmd = f"{nuclei_path} -u {target} -silent"
+        nuclei_base = [nuclei_path, "-u", target, "-silent"]
         if template:
-            nuclei_cmd += f" -t {template}"
+            nuclei_base += ["-t", template]
 
         if best_headers:
             for tech in best_headers[:3]:
-                cmd_list = shlex.split(nuclei_cmd) + ["-H", tech.payload]
+                cmd_list = nuclei_base + ["-H", tech.payload]
                 try:
                     result = subprocess.run(cmd_list, capture_output=True, text=True, timeout=120)
                     if result.returncode == 0 and result.stdout.strip():
@@ -150,7 +150,7 @@ class AdaptiveScanner:
                     continue
 
         try:
-            result = subprocess.run(shlex.split(nuclei_cmd), capture_output=True, text=True, timeout=120)
+            result = subprocess.run(nuclei_base, capture_output=True, text=True, timeout=120)
             if result.returncode == 0 and result.stdout.strip():
                 return {"success": True, "output": result.stdout, "bypass": "none"}
         except Exception:
@@ -256,8 +256,7 @@ class AdaptiveScanner:
         }
 
         try:
-            cmd = f"dig +short {target}"
-            result = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=10)
+            result = subprocess.run(["dig", "+short", target], capture_output=True, text=True, timeout=10)
             records = result.stdout.strip().split("\n")
 
             for record in records:

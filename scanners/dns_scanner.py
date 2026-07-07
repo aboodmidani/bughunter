@@ -29,9 +29,8 @@ class DNSScanner:
 
     def _dig(self, domain: str, record_type: str) -> list[str]:
         try:
-            cmd = f"dig +short {domain} {record_type}"
             result = subprocess.run(
-                shlex.split(cmd),
+                ["dig", "+short", domain, record_type],
                 capture_output=True, text=True, timeout=self.timeout
             )
             lines = [l.strip().rstrip(".") for l in result.stdout.strip().split("\n") if l.strip()]
@@ -102,9 +101,8 @@ class DNSScanner:
         ns_records = self._dig(domain, "NS")
         for ns in ns_records:
             try:
-                cmd = f"dig @{ns} {domain} AXFR"
                 result = subprocess.run(
-                    shlex.split(cmd),
+                    ["dig", f"@{ns}", domain, "AXFR"],
                     capture_output=True, text=True, timeout=self.timeout
                 )
                 output = result.stdout
