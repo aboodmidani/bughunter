@@ -166,8 +166,6 @@ class WAFBypassScanner:
             {"X-Remote-Addr": "127.0.0.1"},
             {"X-ProxyUser-Ip": "127.0.0.1"},
             {"X-Custom-IP-Authorization": "127.0.0.1"},
-            {"Authorization": "Basic YWRtaW46YWRtaW4="},
-            {"Cookie": "session=admin"},
             {"Referer": "https://google.com"},
             {"X-Forwarded-Proto": "https"},
             {"X-HTTP-Method-Override": "GET"},

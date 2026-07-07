@@ -166,8 +166,6 @@ class AdaptiveScanner:
             ("x_forwarded_for", {**HEADERS, "X-Forwarded-For": "127.0.0.1"}),
             ("x_real_ip", {**HEADERS, "X-Real-IP": "1.1.1.1"}),
             ("x_originating", {**HEADERS, "X-Originating-IP": "8.8.8.8"}),
-            ("auth_bypass", {**HEADERS, "Authorization": "Bearer test"}),
-            ("cookie_bypass", {**HEADERS, "Cookie": "session=admin"}),
             ("referer_bypass", {**HEADERS, "Referer": "https://google.com"}),
             ("x_forwarded_host", {**HEADERS, "X-Forwarded-Host": "localhost"}),
             ("custom_ua", {**HEADERS, "User-Agent": "python-requests/2.31.0"}),
