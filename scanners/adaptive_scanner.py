@@ -138,8 +138,14 @@ class AdaptiveScanner:
 
         if best_headers:
             for tech in best_headers[:3]:
-                cmd_list = nuclei_base + ["-H", tech.payload]
                 try:
+                    headers = json.loads(tech.payload) if tech.payload.startswith("{") else {}
+                    header_args = []
+                    for k, v in headers.items():
+                        header_args += ["-H", f"{k}: {v}"]
+                    if not header_args:
+                        header_args = ["-H", tech.payload]
+                    cmd_list = nuclei_base + header_args
                     result = subprocess.run(cmd_list, capture_output=True, text=True, timeout=120)
                     if result.returncode == 0 and result.stdout.strip():
                         self.registry.record_success(

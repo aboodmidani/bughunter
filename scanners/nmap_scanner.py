@@ -9,8 +9,7 @@ from scanners.base import BaseScanner, ScanResult
 class NmapScanner(BaseScanner):
     def scan(self, target: str, args: str = "-sV -sC -O --open", extra_args: str = "") -> ScanResult:
         safe_target = shlex.quote(target)
-        safe_extra = shlex.quote(extra_args) if extra_args else ""
-        full_args = f"{args} {safe_extra} {safe_target}".strip()
+        full_args = f"{args} {extra_args} {safe_target}".strip()
         result = self._run(full_args, target=target)
         if result.success:
             result.parsed_data = self._parse_output(result.raw_output)
@@ -51,7 +50,7 @@ class NmapScanner(BaseScanner):
                 current_host = {"hostname": hostname, "ip": ip, "ports": []}
                 parsed["hosts"].append(current_host)
 
-            port_match = re.match(r"(\d+)/(tcp|udp)\s+(\w+)\s+(.+?)(?:\s+\((.+?)\))?$", line)
+            port_match = re.match(r"(\d+)/(tcp|udp)\s+(\w+)\s+(\S+)(?:\s+(.+?))?(?:\s+\((.+?)\))?$", line)
             if port_match:
                 port_info = {
                     "port": int(port_match.group(1)),

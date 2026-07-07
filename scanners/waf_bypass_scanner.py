@@ -239,7 +239,7 @@ class WAFBypassScanner:
             report.recommended_technique = successful[0].technique
 
         if report.techniques_succeeded > 0:
-            report.nuclei_args = "-bypass-waf"
+            report.nuclei_args = "-silent"
         else:
             report.nuclei_args = "-silent"
 

@@ -58,9 +58,9 @@ class CloudBucketScanner:
     def _check_s3(self, bucket: str, client: httpx.Client) -> CloudFinding | None:
         url = f"https://{bucket}.s3.amazonaws.com"
         try:
-            resp = client.get(url, timeout=5)
+            resp = client.get(url, timeout=5, params={"list-type": "2", "max-keys": "1"})
             if resp.status_code == 200:
-                is_listed = "<ListBucketResult" in resp.text
+                is_listed = "<ListBucketResult" in resp.text[:1000]
                 return CloudFinding(
                     provider="AWS S3",
                     bucket_name=bucket,

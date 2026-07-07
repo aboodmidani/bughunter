@@ -30,11 +30,12 @@ class CTScanner:
             return CTResult(), []
 
         subdomains = set()
+        domain_lower = domain.lower()
         for entry in data:
             name = entry.get("name_value", "")
             for line in name.split("\n"):
                 line = line.strip().lower()
-                if line.endswith(f".{domain}") or line == domain:
+                if line.endswith(f".{domain_lower}") or line == domain_lower:
                     if "*" not in line:
                         subdomains.add(line)
 

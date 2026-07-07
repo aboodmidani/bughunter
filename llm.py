@@ -132,7 +132,7 @@ class LLMProvider:
             else:
                 json_str = response.strip()
             return json.loads(json_str)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, IndexError):
             return {"raw": response, "error": "Failed to parse JSON"}
 
     def test_connection(self) -> tuple[bool, str]:
@@ -140,26 +140,29 @@ class LLMProvider:
         def _test():
             return self._try_with_retry(self._active_model, [{"role": "user", "content": "Say OK"}], 0.1, 10, retries=1)
 
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-                future = executor.submit(_test)
-                response = future.result(timeout=20)
-                return True, f"{self._active_model}: {response.strip()}"
+            future = executor.submit(_test)
+            response = future.result(timeout=20)
+            return True, f"{self._active_model}: {response.strip()}"
         except concurrent.futures.TimeoutError:
             if self._fallback_model and self._fallback_model != self._active_model:
+                executor2 = concurrent.futures.ThreadPoolExecutor(max_workers=1)
                 try:
                     def _test_fallback():
                         return self._try_with_retry(self._fallback_model, [{"role": "user", "content": "Say OK"}], 0.1, 10, retries=1)
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-                        future = executor.submit(_test_fallback)
-                        response = future.result(timeout=20)
-                        self._active_model = self._fallback_model
-                        return True, f"{self._fallback_model} (fallback): {response.strip()}"
+                    future2 = executor2.submit(_test_fallback)
+                    response = future2.result(timeout=20)
+                    return True, f"{self._fallback_model} (fallback): {response.strip()}"
                 except Exception:
                     pass
+                finally:
+                    executor2.shutdown(wait=False)
             return False, f"Primary model '{self._active_model}' timed out, fallback also failed"
         except Exception as e:
             return False, str(e)
+        finally:
+            executor.shutdown(wait=False)
 
     def set_primary_model(self, model: str):
         self._active_model = model

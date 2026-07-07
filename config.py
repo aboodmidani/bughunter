@@ -88,20 +88,26 @@ class BugHunterConfig:
         RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
         if CONFIG_FILE.exists():
-            with open(CONFIG_FILE) as f:
-                data = json.load(f)
+            try:
+                with open(CONFIG_FILE) as f:
+                    data = json.load(f)
+            except (json.JSONDecodeError, OSError):
+                data = {}
             cfg = cls()
             for section_name, section in [("llm", cfg.llm), ("scanner", cfg.scanner), ("agent", cfg.agent)]:
                 if section_name in data:
                     for k, v in data[section_name].items():
                         if hasattr(section, k):
                             current = getattr(section, k)
-                            if isinstance(current, int) and not isinstance(current, bool):
-                                v = int(v)
-                            elif isinstance(current, float):
-                                v = float(v)
-                            elif isinstance(current, bool):
-                                v = v if isinstance(v, bool) else str(v).lower() in ("true", "1", "yes", "on")
+                            try:
+                                if isinstance(current, int) and not isinstance(current, bool):
+                                    v = int(v)
+                                elif isinstance(current, float):
+                                    v = float(v)
+                                elif isinstance(current, bool):
+                                    v = v if isinstance(v, bool) else str(v).lower() in ("true", "1", "yes", "on")
+                            except (ValueError, TypeError):
+                                pass
                             setattr(section, k, v)
             return cfg
 

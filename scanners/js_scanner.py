@@ -83,8 +83,10 @@ class JSSecretScanner:
         return result
 
     def _get_wayback_page(self, domain: str) -> str:
+        import datetime
+        current_year = datetime.datetime.now().year
         try:
-            url = f"https://web.archive.org/web/2024/https://www.{domain}/"
+            url = f"https://web.archive.org/web/{current_year}/https://www.{domain}/"
             with httpx.Client(timeout=20, follow_redirects=True, headers=HEADERS) as client:
                 resp = client.get(url)
                 if resp.status_code == 200:
@@ -93,7 +95,7 @@ class JSSecretScanner:
             pass
 
         try:
-            url = f"https://web.archive.org/web/2024/https://{domain}/"
+            url = f"https://web.archive.org/web/{current_year}/https://{domain}/"
             with httpx.Client(timeout=20, follow_redirects=True, headers=HEADERS) as client:
                 resp = client.get(url)
                 if resp.status_code == 200:

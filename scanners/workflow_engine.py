@@ -269,7 +269,11 @@ class WorkflowEngine:
 
         elif step.tool == "httpx":
             subs = context.get("subdomains", [])
-            targets = [self.agent.target] + [s.get("host", "") for s in subs[:50] if s.get("host")]
+            ct_subs = context.get("ct_subdomains", [])
+            all_hosts = [self.agent.target]
+            all_hosts += [s.get("host", "") for s in subs[:50] if s.get("host")]
+            all_hosts += [s for s in ct_subs[:50] if s]
+            targets = list(dict.fromkeys(all_hosts))
             import tempfile
             probe_fd, probe_file = tempfile.mkstemp(prefix="bughunter_targets_", suffix=".txt")
             try:
@@ -349,8 +353,8 @@ class WorkflowEngine:
                     result.findings[step.name] = step_result
                     status = "[green]OK[/]"
                     console.print(f"  {status} - {step.description}")
-            else:
-                result.steps_skipped.append(step.name)
+                else:
+                    result.steps_skipped.append(step.name)
         finally:
             if saved_target is not None:
                 self.agent.target = saved_target

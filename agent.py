@@ -2,6 +2,7 @@
 BugHunter Agent - Autonomous vulnerability hunting agent
 """
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -505,6 +506,8 @@ class BugHunterAgent:
         self.active_profile = get_profile(profile_name)
         self.live_check = live_check
         self.tools_ran_this_session = []
+        self.scan_results = []
+        self.analyzer.findings = []
 
         self.memory.start_session(target, profile_name)
 
@@ -548,10 +551,18 @@ class BugHunterAgent:
 
         console.print(f"  [dim]Probing {len(targets_to_probe)} targets for live status...[/]")
         probe_targets = "\n".join(targets_to_probe)
-        probe_file = Path("/tmp/bughunter_targets.txt")
-        probe_file.write_text(probe_targets)
-        httpx_args = self.active_profile.httpx_args
-        httpx_result = self.httpx.probe_list(str(probe_file), extra_args=httpx_args)
+        import tempfile
+        probe_fd, probe_path = tempfile.mkstemp(prefix="bughunter_targets_", suffix=".txt")
+        try:
+            with os.fdopen(probe_fd, "w") as f:
+                f.write(probe_targets)
+            httpx_args = self.active_profile.httpx_args
+            httpx_result = self.httpx.probe_list(probe_path, extra_args=httpx_args)
+        finally:
+            try:
+                os.unlink(probe_path)
+            except OSError:
+                pass
         live_hosts = []
         if httpx_result.success:
             if waf_result.detected:

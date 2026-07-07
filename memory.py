@@ -143,12 +143,12 @@ class AgentMemory:
         return self.sessions[-1] if self.sessions else None
 
     def get_tools_already_ran(self, target: str = None) -> list[str]:
+        if self.current_session:
+            return self.current_session.tools_ran
         if target:
             sessions = [s for s in self.sessions if s.target == target]
             if sessions:
                 return sessions[-1].tools_ran
-        if self.current_session:
-            return self.current_session.tools_ran
         return []
 
     def get_context_for_llm(self, target: str = None) -> str:

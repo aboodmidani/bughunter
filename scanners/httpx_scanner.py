@@ -35,7 +35,8 @@ class HttpxScanner(BaseScanner):
 
     def screenshot(self, target: str, output_dir: str = "/tmp/bughunter_screenshots") -> ScanResult:
         safe_dir = os.path.basename(output_dir)
-        args = f"-u {target} -silent -screenshot -o /tmp/{safe_dir}"
+        safe_target = shlex.quote(target)
+        args = f"-u {safe_target} -silent -screenshot -o /tmp/{safe_dir}"
         return self._run(args, target=target)
 
     def _parse_output(self, output: str) -> dict:
