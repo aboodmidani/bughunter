@@ -91,7 +91,7 @@ class DNSScanner:
                 result.findings.append("Google Workspace email")
             elif "outlook" in mx_lower or "microsoft" in mx_lower:
                 result.findings.append("Microsoft 365 email")
-            elif "protonmail" in mx_lower:
+            elif "proton.me" in mx_lower or "protonmail" in mx_lower:
                 result.findings.append("ProtonMail email")
 
         result.findings = list(set(result.findings))
@@ -106,11 +106,23 @@ class DNSScanner:
                     capture_output=True, text=True, timeout=self.timeout
                 )
                 output = result.stdout
+
+                if "Transfer failed" in output or "transfer failed" in output.lower():
+                    continue
+                if "connection refused" in output.lower() or "timed out" in output.lower():
+                    continue
+                if "communications error" in output.lower():
+                    continue
+
                 if "XFR size" in output or "Transfer completed" in output:
                     return True, output
-                if "failed" not in output.lower() and "refused" not in output.lower():
-                    if domain in output:
-                        return True, output
+
+                for line in output.split("\n"):
+                    if domain in line and not line.strip().startswith(";"):
+                        parts = line.split()
+                        if len(parts) >= 5:
+                            return True, output
+
             except Exception:
                 continue
         return False, ""

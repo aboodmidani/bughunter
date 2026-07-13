@@ -19,7 +19,8 @@ class NucleiScanner(BaseScanner):
         return result
 
     def scan_list(self, targets_file: str, severity: str = "info,low,medium,high,critical") -> ScanResult:
-        args = f"-l {targets_file} -severity {severity} -jsonl -silent -timeout 10"
+        safe_file = shlex.quote(targets_file)
+        args = f"-l {safe_file} -severity {severity} -jsonl -silent -timeout 10"
         result = self._run(args, target=targets_file)
         if result.success:
             result.parsed_data = self._parse_output(result.raw_output)

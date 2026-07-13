@@ -17,7 +17,8 @@ class HttpxScanner(BaseScanner):
         return result
 
     def probe_list(self, targets_file: str, extra_args: str = "") -> ScanResult:
-        args = f"-l {targets_file} -json -silent -status-code -title -tech-detect -follow-redirects {extra_args}"
+        safe_file = shlex.quote(targets_file)
+        args = f"-l {safe_file} -json -silent -status-code -title -tech-detect -follow-redirects {extra_args}"
         result = self._run(args, target=targets_file)
         if result.success:
             result.parsed_data = self._parse_output(result.raw_output)

@@ -6,6 +6,18 @@ import shlex
 from scanners.base import BaseScanner, ScanResult
 
 
+def _extract_org_name(domain: str) -> str:
+    try:
+        import tldextract
+        extracted = tldextract.extract(domain)
+        return extracted.domain or domain.split(".")[0]
+    except ImportError:
+        parts = domain.split(".")
+        if len(parts) >= 2:
+            return parts[-2]
+        return parts[0]
+
+
 class SubdomainScanner(BaseScanner):
     def enumerate(self, domain: str, extra_args: str = "") -> ScanResult:
         safe_domain = shlex.quote(domain)

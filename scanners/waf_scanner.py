@@ -4,27 +4,29 @@ Detects Web Application Firewalls that may cause false positives
 """
 import subprocess
 import shlex
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from scanners.base import BaseScanner, ScanResult
 
 
 WAF_FINGERPRINTS = {
-    "Cloudflare": ["cloudflare", "cf-ray", "cf-cache-status", "__cfduid"],
-    "AWS WAF": ["aws", "x-amzn-requestid", "x-amzn-trace-id"],
-    "Akamai": ["akamai", "x-akamai", "akamai-origin-hop"],
-    "Sucuri": ["sucuri", "sucuri_cloudproxy"],
-    "ModSecurity": ["mod_security", "modsecurity", "NOYB"],
-    "Imperva": ["imperva", "incapsula", "x-iinfo"],
-    "F5 BIG-IP": ["bigip", "f5", "tsunami"],
+    "Cloudflare": ["cf-ray", "cf-cache-status", "__cfduid", "cloudflare"],
+    "AWS WAF": ["x-amzn-requestid", "x-amzn-trace-id", "x-amz-cf-id", "x-amzn-waf"],
+    "Akamai": ["x-akamai", "akamai-origin-hop", "x-akamai-request-id"],
+    "Sucuri": ["sucuri_cloudproxy", "x-sucuri-id", "x-sucuri-cache"],
+    "ModSecurity": ["modsecurity", "NOYB"],
+    "Imperva": ["incapsula", "x-iinfo", "_incap_"],
+    "F5 BIG-IP": ["bigip", "tsunami", "x-cnection"],
     "Barracuda": ["barracuda"],
-    "Fortinet": ["fortiweb", "fortinet"],
+    "Fortinet": ["fortiweb"],
     "DenyAll": ["denyall", "conditionist"],
     "NetScaler": ["netscaler", "citrix"],
     "StackPath": ["stackpath", "highwinds"],
-    "Fastly": ["fastly"],
-    "Varnish": ["varnish"],
-    "Azure Front Door": ["azure", "x-azure"],
-    "Google Cloud CDN": ["google", "x-goog"],
+    "Fastly": ["fastly", "x-fastly"],
+    "Varnish": ["x-varnish", "x-cache-hits"],
+    "Azure Front Door": ["x-azure-ref", "x-azure-fdid", "x-fd-int"],
+    "Google Cloud CDN": ["x-google-cache", "x-goog-", "via: 1.1 google"],
+    "CloudFront": ["x-amz-cf-", "x-amz-cf-pop", "via: 1.1"],
+    "Akamai CDN": ["x-akamai-", "akamaiedge"],
 }
 
 
@@ -35,6 +37,7 @@ class WAFResult:
     confidence: str
     evidence: list[str]
     recommended_profile: str
+    detected_wafs: list[str] = field(default_factory=list)
 
 
 class WAFScanner(BaseScanner):
@@ -49,7 +52,7 @@ class WAFScanner(BaseScanner):
             result = self._run("-I " + shlex.quote(url), target=target)
 
         evidence = []
-        detected_waf = None
+        detected_wafs = set()
 
         output_lower = (result.raw_output or "").lower()
 
@@ -57,12 +60,11 @@ class WAFScanner(BaseScanner):
             for indicator in indicators:
                 if indicator.lower() in output_lower:
                     evidence.append(f"{waf_name}: {indicator}")
-                    detected_waf = waf_name
+                    detected_wafs.add(waf_name)
                     break
-            if detected_waf:
-                break
 
-        if not detected_waf:
+        detected_waf = None
+        if not detected_wafs:
             try:
                 curl_result = subprocess.run(
                     ["curl", "-sI", "-o", "/dev/null", "-w", "%{http_code}", url],
@@ -73,21 +75,23 @@ class WAFScanner(BaseScanner):
                 status = curl_result.stdout.strip().strip("'")
                 if status in ("403", "406", "429", "501", "503"):
                     evidence.append(f"Suspicious HTTP status: {status}")
-                    detected_waf = "Unknown WAF (status-based)"
+                    detected_wafs.add("Unknown WAF (status-based)")
             except Exception:
                 pass
 
-        if not detected_waf:
+        if not detected_wafs:
             test_payloads = [
                 ("<script>alert(1)</script>", "XSS test"),
                 ("' OR '1'='1", "SQLi test"),
                 ("../../../etc/passwd", "Path traversal test"),
             ]
+            from urllib.parse import quote
             for payload, desc in test_payloads:
                 try:
+                    encoded_payload = quote(payload, safe="")
                     probe_result = subprocess.run(
                         ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
-                         f"{url}?test={payload}"],
+                         f"{url}?test={encoded_payload}"],
                         capture_output=True,
                         text=True,
                         timeout=10,
@@ -95,30 +99,33 @@ class WAFScanner(BaseScanner):
                     code = probe_result.stdout.strip().strip("'")
                     if code in ("403", "406", "429"):
                         evidence.append(f"{desc} blocked (HTTP {code})")
-                        detected_waf = "Unknown WAF (behavior-based)"
+                        detected_wafs.add("Unknown WAF (behavior-based)")
                         break
                 except Exception:
                     continue
 
-        detected = detected_waf is not None
+        detected = len(detected_wafs) > 0
+        waf_list = sorted(detected_wafs)
+        primary_waf = waf_list[0] if waf_list else "None"
         if detected:
             confidence = "high" if len(evidence) >= 2 else "medium"
-            profile = self._recommend_profile(detected_waf)
+            profile = self._recommend_profile(waf_list)
         else:
             confidence = "none"
             profile = "normal"
 
         return WAFResult(
             detected=detected,
-            waf_name=detected_waf or "None",
+            waf_name=primary_waf,
             confidence=confidence,
             evidence=evidence,
             recommended_profile=profile,
+            detected_wafs=waf_list,
         )
 
-    def _recommend_profile(self, waf_name: str) -> str:
-        aggressive_wafs = ["Cloudflare", "AWS WAF", "Akamai", "Imperva", "F5 BIG-IP"]
-        if any(w in waf_name for w in aggressive_wafs):
+    def _recommend_profile(self, waf_names: list[str]) -> str:
+        aggressive_wafs = ["Cloudflare", "AWS WAF", "Akamai", "Imperva", "F5 BIG-IP", "CloudFront"]
+        if any(w in waf_names for w in aggressive_wafs):
             return "stealth"
         return "normal"
 
@@ -183,17 +190,18 @@ class ResultValidator:
         if not self.waf.detected:
             return parsed_data
 
+        waf_keywords_strict = ["just a moment", "checking your browser", "verifying you are human"]
+        waf_keywords_soft = ["cloudflare", "access denied", "blocked", "security check"]
+
         filtered_hosts = []
         for host in parsed_data.get("alive_hosts", []):
-            url = host.get("url", "")
             title = host.get("title", "").lower()
             webserver = host.get("webserver", "").lower()
 
-            is_waf_page = any(w.lower() in title for w in [
-                "cloudflare", "access denied", "blocked",
-                "security check", "just a moment", "verifying"
-            ])
-            if is_waf_page:
+            is_strict_waf = any(w in title for w in waf_keywords_strict)
+            is_soft_waf = any(w in title for w in waf_keywords_soft)
+
+            if is_strict_waf or (is_soft_waf and len(title) < 50):
                 host["waf_intercept"] = True
                 continue
 

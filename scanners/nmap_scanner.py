@@ -64,11 +64,14 @@ class NmapScanner(BaseScanner):
                 if current_host:
                     current_host["ports"].append(port_info)
 
-            if re.match(r"OS details?:", line) and line not in parsed["os_detection"]:
+            if re.match(r"\s*OS(?:\s+(?:details?|guess|detection))?:\s", line) and line not in parsed["os_detection"]:
                 parsed["os_detection"].append(line)
 
-            vuln_indicators = ["VULNERABLE", "CVE-", "EXPLOIT"]
-            if any(ind in line for ind in vuln_indicators):
+            if re.search(r"\|\s*VULNERABLE\s*\|", line):
+                parsed["vulnerabilities"].append(line)
+            elif re.search(r"\bCVE-\d{4}-\d{4,7}\b", line):
+                parsed["vulnerabilities"].append(line)
+            elif re.search(r"\bEXPLOIT(?:ABLE)?\b", line):
                 parsed["vulnerabilities"].append(line)
 
         parsed["services"] = list(set(parsed["services"]))
