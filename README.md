@@ -1,13 +1,17 @@
 # BugHunter
 
-Autonomous bug bounty agent with AI-powered recon, vulnerability scanning, and WAF bypass.
+**Made by @Jbril**
+
+> **Disclaimer:** This tool is for authorized security testing only. Only use on systems you have permission to test. Unauthorized scanning is illegal.
+
+Autonomous bug bounty agent with AI-powered recon, WAF detection/bypass, and vulnerability scanning — all in one command.
 
 ## Features
 
 - **Full autonomous scan pipeline** — subdomains, ports, vulns, all in one command
 - **WAF detection & bypass** — detects Cloudflare/AWS/Akamai, tries 50+ bypass techniques
-- **AI-powered analysis** — NVIDIA NIM or Ollama LLM analyzes findings
-- **Workflow engine** — chains tools into intelligent pipelines (detect → bypass → exploit)
+- **AI-powered analysis** — NVIDIA NIM or Ollama LLM analyzes findings in real-time
+- **Workflow engine** — chains tools into intelligent pipelines (detect → bypass → scan)
 - **Self-learning** — remembers what bypass techniques work across sessions
 - **7 scan profiles** — stealth, normal, aggressive, bugbounty, web, api, recon
 - **Interactive chat** — ask the agent questions about findings
@@ -15,31 +19,32 @@ Autonomous bug bounty agent with AI-powered recon, vulnerability scanning, and W
 ## Quick Start
 
 ```bash
-# Clone
+# 1. Check Python version (3.10+ required)
+python3 --version
+
+# 2. Clone and install
 git clone https://github.com/aboodmidani/bughunter.git
 cd bughunter
-
-# Install dependencies
 pip install -r requirements.txt
 
-# Configure API key
+# 3. Configure API key
 cp .env.example .env
-# Edit .env with your NVIDIA NIM key (or use Ollama)
+# Edit .env and add your NVIDIA NIM key (get from https://build.nvidia.com/)
+# Or use Ollama locally (no API key needed)
 
-# Run
+# 4. Run
 python3 bughunter.py
 ```
 
-## Usage
+**Required tools** (must be in PATH): `nmap`, `nuclei`, `httpx`, `subfinder`
 
-```
-BugHunter: scan example.com --profile stealth
-BugHunter: chat what are the most critical findings?
-BugHunter: bypass example.com
-BugHunter: workflow waf_full example.com
-```
+## How It Works
 
-### Commands
+1. **Detect** — Identifies WAF, selects optimal scan profile
+2. **Recon** — Enumerates subdomains, ports, JS secrets, cloud buckets, historical URLs
+3. **Analyze** — LLM ranks findings, suggests bypasses, generates report
+
+## Commands
 
 | Command | Description |
 |---------|-------------|
@@ -53,7 +58,7 @@ BugHunter: workflow waf_full example.com
 | `results` | Show findings summary |
 | `report` | Generate JSON + Markdown report |
 
-### Scan Profiles
+## Profiles
 
 | Profile | Description |
 |---------|-------------|
@@ -68,7 +73,7 @@ BugHunter: workflow waf_full example.com
 ## Requirements
 
 - Python 3.10+
-- nmap, nuclei, httpx, subfinder (in PATH or configured)
+- nmap, nuclei, httpx, subfinder (in PATH)
 - NVIDIA NIM API key OR local Ollama
 
 ## License
