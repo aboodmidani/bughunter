@@ -64,11 +64,6 @@ class JSSecretScanner:
     def __init__(self, timeout: int = 20, verify_ssl: bool = True):
         self.timeout = timeout
         self.verify_ssl = verify_ssl
-        import os
-        if not verify_ssl and os.environ.get("BUGHUNTER_DISABLE_VERIFY") != "1":
-            ssl_disabled = False
-        else:
-            ssl_disabled = not verify_ssl
 
     def scan_urls(self, urls: list[str]) -> JSResult:
         result = JSResult()

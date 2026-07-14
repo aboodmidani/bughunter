@@ -224,6 +224,22 @@ class WorkflowEngine:
 
         console.print(f"  [bold cyan]Running:[/] {step.description}")
 
+        if step.max_retries and step.max_retries > 0:
+            last_err = None
+            for attempt in range(step.max_retries + 1):
+                try:
+                    return self._execute_step_impl(step, context)
+                except Exception as e:
+                    last_err = e
+                    if attempt < step.max_retries:
+                        wait = 2 ** attempt
+                        console.print(f"  [yellow]Attempt {attempt + 1} failed: {e}. Retrying in {wait}s...[/]")
+                        time.sleep(wait)
+            console.print(f"  [red]{step.name} failed after {step.max_retries + 1} attempts: {last_err}[/]")
+            return None
+        return self._execute_step_impl(step, context)
+
+    def _execute_step_impl(self, step: WorkflowStep, context: dict) -> Optional[dict]:
         if step.tool == "waf":
             result = self.agent.waf.detect(self.agent.target)
             self.agent.waf_result = result
