@@ -3,6 +3,7 @@ Adaptive Scanner - Self-learning module that tries new strategies and remembers 
 """
 import json
 import os
+import re
 import time
 import httpx
 import subprocess
@@ -108,38 +109,53 @@ class AdaptiveScanner:
         self.registry = TechniqueRegistry()
 
     def _curl(self, url: str, method: str = "GET", headers: dict = None, data: str = None) -> tuple[int, str]:
-        cmd_parts = ["curl", "-s", "-w", "\n%{http_code}", "-X", method, "--max-time", str(self.timeout)]
-        for k, v in (headers or HEADERS).items():
+        cmd_parts = ["curl", "-s", "--max-time", str(self.timeout)]
+        for k, v in (headers if headers is not None else HEADERS).items():
             cmd_parts.extend(["-H", f"{k}: {v}"])
         if data:
             cmd_parts.extend(["-d", data])
-        cmd_parts.append(url)
+        cmd_parts.extend(["-X", method, "-w", "BH_BUG_HUNTER_STATUS=%{http_code}", url])
         try:
             result = subprocess.run(cmd_parts, capture_output=True, text=True, timeout=self.timeout + 5)
             output = result.stdout
-            lines = output.rsplit("\n", 1)
-            if len(lines) == 2:
-                body = lines[0]
-                try:
-                    status = int(lines[1].strip())
-                    return status, body
-                except ValueError:
-                    return 0, output
-            return 0, output
+            marker = "BH_BUG_HUNTER_STATUS="
+            idx = output.rfind(marker)
+            if idx == -1:
+                return 0, output
+            status_part = output[idx + len(marker):].strip()
+            try:
+                status = int(status_part.split()[0] if status_part.split() else status_part)
+            except ValueError:
+                return 0, output
+            body = output[:idx].rstrip("\n")
+            return status, body
         except Exception:
             return 0, ""
 
     def try_nuclei_with_bypass(self, target: str, template: str = "", nuclei_path: str = "nuclei") -> dict:
         best_headers = self.registry.get_best_techniques(category="header_bypass", min_reliability=0.5)
 
-        nuclei_cmd = f"{nuclei_path} -u {target} -silent"
+        nuclei_base = [nuclei_path, "-u", target, "-silent"]
         if template:
-            nuclei_cmd += f" -t {template}"
+            nuclei_base += ["-t", template]
+
+        try:
+            result = subprocess.run(nuclei_base, capture_output=True, text=True, timeout=120)
+            if result.returncode == 0 and result.stdout.strip():
+                return {"success": True, "output": result.stdout, "bypass": "none"}
+        except Exception:
+            pass
 
         if best_headers:
             for tech in best_headers[:3]:
-                cmd_list = shlex.split(nuclei_cmd) + ["-H", tech.payload]
                 try:
+                    headers = json.loads(tech.payload) if tech.payload.startswith("{") else {}
+                    header_args = []
+                    for k, v in headers.items():
+                        header_args += ["-H", f"{k}: {v}"]
+                    if not header_args:
+                        header_args = ["-H", tech.payload]
+                    cmd_list = nuclei_base + header_args
                     result = subprocess.run(cmd_list, capture_output=True, text=True, timeout=120)
                     if result.returncode == 0 and result.stdout.strip():
                         self.registry.record_success(
@@ -148,13 +164,6 @@ class AdaptiveScanner:
                         return {"success": True, "output": result.stdout, "bypass": tech.name}
                 except Exception:
                     continue
-
-        try:
-            result = subprocess.run(shlex.split(nuclei_cmd), capture_output=True, text=True, timeout=120)
-            if result.returncode == 0 and result.stdout.strip():
-                return {"success": True, "output": result.stdout, "bypass": "none"}
-        except Exception:
-            pass
 
         return {"success": False, "output": "", "bypass": ""}
 
@@ -166,8 +175,6 @@ class AdaptiveScanner:
             ("x_forwarded_for", {**HEADERS, "X-Forwarded-For": "127.0.0.1"}),
             ("x_real_ip", {**HEADERS, "X-Real-IP": "1.1.1.1"}),
             ("x_originating", {**HEADERS, "X-Originating-IP": "8.8.8.8"}),
-            ("auth_bypass", {**HEADERS, "Authorization": "Bearer test"}),
-            ("cookie_bypass", {**HEADERS, "Cookie": "session=admin"}),
             ("referer_bypass", {**HEADERS, "Referer": "https://google.com"}),
             ("x_forwarded_host", {**HEADERS, "X-Forwarded-Host": "localhost"}),
             ("custom_ua", {**HEADERS, "User-Agent": "python-requests/2.31.0"}),
@@ -256,18 +263,58 @@ class AdaptiveScanner:
         }
 
         try:
-            cmd = f"dig +short {target}"
-            result = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=10)
+            result = subprocess.run(["dig", "+short", target], capture_output=True, text=True, timeout=10)
             records = result.stdout.strip().split("\n")
 
             for record in records:
+                matched_cname = None
+                matched_provider = None
                 for cname, provider in cnames.items():
                     if cname in record:
-                        return {"vulnerable": True, "provider": provider, "cname": record, "target": target}
+                        matched_cname = cname
+                        matched_provider = provider
+                        break
+
+                if matched_cname:
+                    candidate_provider = matched_provider
+                    fallback_urls = [
+                        f"https://{target}",
+                        f"http://{target}",
+                    ]
+                    service_active = False
+                    service_status = 0
+                    for fb_url in fallback_urls:
+                        status, _ = self._curl(fb_url, headers=HEADERS)
+                        if status > 0:
+                            service_status = status
+                            service_active = status < 400
+                            if status in (404, 410):
+                                service_active = False
+                                break
+                            elif status in (200, 301, 302):
+                                service_active = True
+                                break
+
+                    if not service_active and record:
+                        return {
+                            "vulnerable": True,
+                            "provider": candidate_provider,
+                            "cname": record,
+                            "subdomain": target,
+                            "status_code": service_status,
+                        }
+                    return {
+                        "vulnerable": False,
+                        "provider": candidate_provider,
+                        "cname": record,
+                        "subdomain": target,
+                        "status_code": service_status,
+                        "note": "CNAME points to provider but service still active",
+                    }
         except Exception:
             pass
 
-        return {"vulnerable": False, "provider": "", "cname": "", "target": target}
+        return {"vulnerable": False, "provider": "", "cname": "", "subdomain": target, "status_code": 0}
 
     def analyze_and_learn(self, scan_results: list) -> dict:
         learnings = {
@@ -282,11 +329,12 @@ class AdaptiveScanner:
 
             output = result.get("output", "")
             target = result.get("target", "")
+            output_lower = output.lower()
 
-            if "blocked" in output.lower() or "403" in output:
+            if "blocked" in output_lower or re.search(r"\b403\b", output):
                 continue
 
-            if "vuln" in output.lower() or "critical" in output.lower():
+            if re.search(r"\bvuln\w*|\bcritical\b|\bexploit\w*", output_lower):
                 technique = result.get("technique", "unknown")
                 self.registry.record_success(
                     f"learned_{technique}", "learned", "adaptive", output[:200], target,

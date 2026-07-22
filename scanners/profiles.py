@@ -51,7 +51,7 @@ PROFILES = {
     "aggressive": ScanProfile(
         name="aggressive",
         description="Fast and thorough, may trigger WAF",
-        nmap_args="-sV -sC -O -A --open -T4 -Pn -p-",
+        nmap_args="-sV -sC -A --open -T4 -Pn -p-",
         nuclei_args="-severity low,medium,high,critical -tags sqli,xss,lfi,rce,ssrf",
         httpx_args="-follow-redirects -status-code -tech-detect -content-length -web-server",
         subfinder_args="-all -recursive",
@@ -169,10 +169,6 @@ def parse_scan_args(args: str) -> dict:
             i += 1
         else:
             result["extra_args"] += f" {part}"
-            if i + 1 < len(parts) and not parts[i + 1].startswith("-"):
-                result["extra_args"] += f" {parts[i + 1]}"
-                i += 2
-            else:
-                i += 1
+            i += 1
 
     return result

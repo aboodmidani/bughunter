@@ -6,6 +6,18 @@ import httpx
 from dataclasses import dataclass, field
 
 
+def _extract_org_name(domain: str) -> str:
+    try:
+        import tldextract
+        extracted = tldextract.extract(domain)
+        return extracted.domain or domain.split(".")[0]
+    except ImportError:
+        parts = domain.split(".")
+        if len(parts) >= 2:
+            return parts[-2]
+        return parts[0]
+
+
 @dataclass
 class CloudFinding:
     provider: str
@@ -31,8 +43,7 @@ class CloudBucketScanner:
         self.timeout = timeout
 
     def _generate_bucket_names(self, domain: str) -> list[str]:
-        parts = domain.split(".")
-        org_name = parts[0]
+        org_name = _extract_org_name(domain)
         names = [
             org_name,
             f"{org_name}-assets",
@@ -58,24 +69,18 @@ class CloudBucketScanner:
     def _check_s3(self, bucket: str, client: httpx.Client) -> CloudFinding | None:
         url = f"https://{bucket}.s3.amazonaws.com"
         try:
-            resp = client.get(url, timeout=5)
-            if resp.status_code == 200:
-                is_listed = "<ListBucketResult" in resp.text
-                return CloudFinding(
-                    provider="AWS S3",
-                    bucket_name=bucket,
-                    url=url,
-                    status="listed" if is_listed else "exists",
-                    severity="critical" if is_listed else "medium",
-                )
-            elif resp.status_code == 403:
-                return CloudFinding(
-                    provider="AWS S3",
-                    bucket_name=bucket,
-                    url=url,
-                    status="private",
-                    severity="info",
-                )
+            head_resp = client.head(url, timeout=5)
+            if head_resp.status_code == 200:
+                resp = client.get(url, timeout=5, params={"list-type": "2", "max-keys": "1"})
+                if resp.status_code == 200:
+                    is_listed = "<ListBucketResult" in resp.text[:1000]
+                    return CloudFinding(
+                        provider="AWS S3",
+                        bucket_name=bucket,
+                        url=url,
+                        status="listed" if is_listed else "exists",
+                        severity="critical" if is_listed else "medium",
+                    )
         except Exception:
             pass
         return None
@@ -83,8 +88,8 @@ class CloudBucketScanner:
     def _check_azure(self, bucket: str, client: httpx.Client) -> CloudFinding | None:
         url = f"https://{bucket}.blob.core.windows.net"
         try:
-            resp = client.get(url, timeout=5)
-            if resp.status_code == 200:
+            head_resp = client.head(url, timeout=5)
+            if head_resp.status_code == 200:
                 return CloudFinding(
                     provider="Azure Blob",
                     bucket_name=bucket,
@@ -99,16 +104,18 @@ class CloudBucketScanner:
     def _check_gcp(self, bucket: str, client: httpx.Client) -> CloudFinding | None:
         url = f"https://storage.googleapis.com/{bucket}"
         try:
-            resp = client.get(url, timeout=5)
-            if resp.status_code == 200:
-                is_listed = "<ListBucketResult" in resp.text
-                return CloudFinding(
-                    provider="GCP Storage",
-                    bucket_name=bucket,
-                    url=url,
-                    status="listed" if is_listed else "exists",
-                    severity="critical" if is_listed else "medium",
-                )
+            head_resp = client.head(url, timeout=5)
+            if head_resp.status_code == 200:
+                resp = client.get(url, timeout=5)
+                if resp.status_code == 200:
+                    is_listed = "<ListBucketResult" in resp.text[:1000]
+                    return CloudFinding(
+                        provider="GCP Storage",
+                        bucket_name=bucket,
+                        url=url,
+                        status="listed" if is_listed else "exists",
+                        severity="critical" if is_listed else "medium",
+                    )
         except Exception:
             pass
         return None

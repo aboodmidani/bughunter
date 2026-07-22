@@ -29,26 +29,34 @@ class BaseScanner:
     def _run(self, args: str, target: str = "") -> ScanResult:
         cmd = f"{self.tool_path} {args}"
         start = time.time()
+        proc = None
         try:
-            result = subprocess.run(
+            proc = subprocess.Popen(
                 shlex.split(cmd),
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
-                timeout=self.timeout,
             )
+            stdout, stderr = proc.communicate(timeout=self.timeout)
             duration = time.time() - start
-            output = result.stdout + result.stderr
+            output = stdout + stderr
             return ScanResult(
                 tool=self.tool_path,
                 target=target,
                 command=cmd,
                 output=output,
-                raw_output=result.stdout,
+                raw_output=stdout,
                 duration=duration,
-                success=result.returncode == 0,
-                error=None if result.returncode == 0 else f"Exit code: {result.returncode}",
+                success=proc.returncode == 0,
+                error=None if proc.returncode == 0 else f"Exit code: {proc.returncode}",
             )
         except subprocess.TimeoutExpired:
+            if proc:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                except Exception:
+                    pass
             return ScanResult(
                 tool=self.tool_path,
                 target=target,

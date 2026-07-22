@@ -3,6 +3,7 @@ Workflow Engine - Chains tools together into intelligent pipelines
 Instead of isolated tools, workflows connect detection → bypass → exploitation
 """
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from typing import Optional
@@ -223,6 +224,22 @@ class WorkflowEngine:
 
         console.print(f"  [bold cyan]Running:[/] {step.description}")
 
+        if step.max_retries and step.max_retries > 0:
+            last_err = None
+            for attempt in range(step.max_retries + 1):
+                try:
+                    return self._execute_step_impl(step, context)
+                except Exception as e:
+                    last_err = e
+                    if attempt < step.max_retries:
+                        wait = 2 ** attempt
+                        console.print(f"  [yellow]Attempt {attempt + 1} failed: {e}. Retrying in {wait}s...[/]")
+                        time.sleep(wait)
+            console.print(f"  [red]{step.name} failed after {step.max_retries + 1} attempts: {last_err}[/]")
+            return None
+        return self._execute_step_impl(step, context)
+
+    def _execute_step_impl(self, step: WorkflowStep, context: dict) -> Optional[dict]:
         if step.tool == "waf":
             result = self.agent.waf.detect(self.agent.target)
             self.agent.waf_result = result
@@ -268,11 +285,22 @@ class WorkflowEngine:
 
         elif step.tool == "httpx":
             subs = context.get("subdomains", [])
-            targets = [self.agent.target] + [s.get("host", "") for s in subs[:50] if s.get("host")]
-            probe_file = "/tmp/bughunter_targets.txt"
-            with open(probe_file, "w") as f:
-                f.write("\n".join(targets))
-            result = self.agent.httpx.probe_list(probe_file)
+            ct_subs = context.get("ct_subdomains", [])
+            all_hosts = [self.agent.target]
+            all_hosts += [s.get("host", "") for s in subs[:50] if s.get("host")]
+            all_hosts += [s for s in ct_subs[:50] if s]
+            targets = list(dict.fromkeys(all_hosts))
+            import tempfile
+            probe_fd, probe_file = tempfile.mkstemp(prefix="bughunter_targets_", suffix=".txt")
+            try:
+                with os.fdopen(probe_fd, "w") as f:
+                    f.write("\n".join(targets))
+                result = self.agent.httpx.probe_list(probe_file)
+            finally:
+                try:
+                    os.unlink(probe_file)
+                except OSError:
+                    pass
             if result.success:
                 live = result.parsed_data.get("total_probes", 0)
                 context["live_host_count"] = live
@@ -324,6 +352,7 @@ class WorkflowEngine:
                 summary=f"Unknown workflow: {workflow_name}. Available: {', '.join(self.workflows.keys())}",
             )
 
+        saved_target = getattr(self.agent, 'target', None)
         self.agent.target = target
         steps = self.workflows[workflow_name]
         context = {"target": target, "completed_steps": []}
@@ -331,16 +360,25 @@ class WorkflowEngine:
 
         console.print(f"\n[bold green]Running workflow: {workflow_name}[/] for [bold]{target}[/]\n")
 
-        for step in steps:
-            step_result = self._execute_step(step, context)
-            if step_result:
-                result.steps_executed.append(step.name)
-                context["completed_steps"].append(step.name)
-                result.findings[step.name] = step_result
-                status = "[green]OK[/]"
-                console.print(f"  {status} - {step.description}")
-            else:
-                result.steps_skipped.append(step.name)
+        try:
+            for step in steps:
+                step_result = self._execute_step(step, context)
+                if step_result:
+                    result.steps_executed.append(step.name)
+                    context["completed_steps"].append(step.name)
+                    result.findings[step.name] = step_result
+                    status = "[green]OK[/]"
+                    console.print(f"  {status} - {step.description}")
+                else:
+                    result.steps_skipped.append(step.name)
+        finally:
+            if saved_target is not None:
+                self.agent.target = saved_target
+            elif hasattr(self.agent, 'target'):
+                try:
+                    del self.agent.target
+                except AttributeError:
+                    pass
 
         summary_parts = []
         for step_name, finding in result.findings.items():

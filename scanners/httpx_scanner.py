@@ -2,26 +2,31 @@
 HTTPX Scanner Module - Web probing and technology detection
 """
 import json
+import os
+import shlex
 from scanners.base import BaseScanner, ScanResult
 
 
 class HttpxScanner(BaseScanner):
     def probe(self, target: str, extra_args: str = "") -> ScanResult:
-        args = f"-u {target} -json -silent -status-code -title -tech-detect -follow-redirects {extra_args}"
+        safe_target = shlex.quote(target)
+        args = f"-u {safe_target} -json -silent -status-code -title -tech-detect -follow-redirects {extra_args}"
         result = self._run(args, target=target)
         if result.success:
             result.parsed_data = self._parse_output(result.raw_output)
         return result
 
     def probe_list(self, targets_file: str, extra_args: str = "") -> ScanResult:
-        args = f"-l {targets_file} -json -silent -status-code -title -tech-detect -follow-redirects {extra_args}"
+        safe_file = shlex.quote(targets_file)
+        args = f"-l {safe_file} -json -silent -status-code -title -tech-detect -follow-redirects {extra_args}"
         result = self._run(args, target=targets_file)
         if result.success:
             result.parsed_data = self._parse_output(result.raw_output)
         return result
 
     def full_probe(self, target: str) -> ScanResult:
-        args = (f"-u {target} -json -silent -status-code -title -tech-detect "
+        safe_target = shlex.quote(target)
+        args = (f"-u {safe_target} -json -silent -status-code -title -tech-detect "
                 f"-follow-redirects -content-length -content-type -web-server "
                 f"-cdn -ipv4 -ipv6 -extract-title")
         result = self._run(args, target=target)
@@ -30,7 +35,9 @@ class HttpxScanner(BaseScanner):
         return result
 
     def screenshot(self, target: str, output_dir: str = "/tmp/bughunter_screenshots") -> ScanResult:
-        args = f"-u {target} -silent -screenshot -o {output_dir}"
+        safe_dir = os.path.basename(output_dir)
+        safe_target = shlex.quote(target)
+        args = f"-u {safe_target} -silent -screenshot -o /tmp/{safe_dir}"
         return self._run(args, target=target)
 
     def _parse_output(self, output: str) -> dict:

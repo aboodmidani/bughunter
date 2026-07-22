@@ -21,6 +21,7 @@ class JSSecret:
 class JSResult:
     secrets: list[JSSecret] = field(default_factory=list)
     endpoints: list[str] = field(default_factory=list)
+    _endpoint_set: set = field(default_factory=set)
     total_secrets: int = 0
 
 
@@ -32,15 +33,15 @@ SECRET_PATTERNS = [
     (r'(?:aws[_-]?access[_-]?key[_-]?id)\s*[:=]\s*["\']?(AKIA[A-Z0-9]{16})["\']?', "AWS Access Key", "critical"),
     (r'(?:aws[_-]?secret[_-]?access[_-]?key)\s*[:=]\s*["\']?([A-Za-z0-9/+=]{40})["\']?', "AWS Secret Key", "critical"),
     (r'(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{36,}', "GitHub Token", "critical"),
-    (r'sk-[A-Za-z0-9]{32,}', "OpenAI API Key", "high"),
+    (r'\bsk-[A-Za-z0-9]{32,}', "OpenAI API Key", "high"),
     (r'xox[bpoa]-[0-9]{10,}-[A-Za-z0-9-]+', "Slack Token", "high"),
     (r'(?:SG)\.[A-Za-z0-9_-]{22,}\.[A-Za-z0-9_-]{43,}', "SendGrid Key", "high"),
     (r'(?:key|secret|password|token|auth)[\'"]*\s*[:=]\s*[\'"][^\'"]{8,}[\'"]\s*,', "Generic Secret", "medium"),
     (r'(?i)begin\s+(?:rsa\s+)?private\s+key', "Private Key", "critical"),
     (r'(?:jdbc|mysql|postgres|mongodb|redis|amqp):\/\/[^\s"\']+', "Database URL", "critical"),
-    (r'(?:0x[a-fA-F0-9]{40,})', "Potential Private Key", "medium"),
+    (r'-----BEGIN [A-Z ]*PRIVATE KEY-----', "Private Key Block", "critical"),
     (r'(?:sk_live|pk_live|rk_live)_[a-zA-Z0-9]{20,}', "Stripe Key", "critical"),
-    (r'(?:eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,})', "JWT Token", "medium"),
+    (r'eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}', "JWT Token", "medium"),
 ]
 
 ENDPOINT_PATTERNS = [
@@ -60,14 +61,15 @@ HEADERS = {
 
 
 class JSSecretScanner:
-    def __init__(self, timeout: int = 20):
+    def __init__(self, timeout: int = 20, verify_ssl: bool = True):
         self.timeout = timeout
+        self.verify_ssl = verify_ssl
 
     def scan_urls(self, urls: list[str]) -> JSResult:
         result = JSResult()
         js_urls = [u for u in urls if u.endswith(".js") or ".js?" in u]
 
-        with httpx.Client(timeout=self.timeout, follow_redirects=True, verify=False, headers=HEADERS) as client:
+        with httpx.Client(timeout=self.timeout, follow_redirects=True, verify=self.verify_ssl, headers=HEADERS) as client:
             for url in js_urls[:20]:
                 try:
                     resp = client.get(url)
@@ -82,8 +84,10 @@ class JSSecretScanner:
         return result
 
     def _get_wayback_page(self, domain: str) -> str:
+        import datetime
+        current_year = datetime.datetime.now().year
         try:
-            url = f"https://web.archive.org/web/2024/https://www.{domain}/"
+            url = f"https://web.archive.org/web/{current_year}/https://www.{domain}/"
             with httpx.Client(timeout=20, follow_redirects=True, headers=HEADERS) as client:
                 resp = client.get(url)
                 if resp.status_code == 200:
@@ -92,7 +96,7 @@ class JSSecretScanner:
             pass
 
         try:
-            url = f"https://web.archive.org/web/2024/https://{domain}/"
+            url = f"https://web.archive.org/web/{current_year}/https://{domain}/"
             with httpx.Client(timeout=20, follow_redirects=True, headers=HEADERS) as client:
                 resp = client.get(url)
                 if resp.status_code == 200:
@@ -112,8 +116,10 @@ class JSSecretScanner:
         if domain.startswith("www."):
             domain = domain[4:]
 
+        html = ""
+        fallback_triggered = False
         try:
-            with httpx.Client(timeout=self.timeout, follow_redirects=True, verify=False, headers=HEADERS) as client:
+            with httpx.Client(timeout=self.timeout, follow_redirects=True, verify=self.verify_ssl, headers=HEADERS) as client:
                 resp = client.get(base_url)
                 if resp.status_code == 200:
                     html = resp.text
@@ -133,24 +139,15 @@ class JSSecretScanner:
                         if len(content) > 50:
                             self._extract_secrets(content, base_url + "#inline", result)
                             self._extract_endpoints(content, base_url + "#inline", result)
-                elif resp.status_code == 403:
-                    html = self._get_wayback_page(domain)
-                    if html:
-                        js_pattern = r'(?:src|href)=["\']([^"\']*\.js[^"\']*)["\']'
-                        for match in re.finditer(js_pattern, html, re.IGNORECASE):
-                            js_path = match.group(1)
-                            if "archive.org" in js_path:
-                                js_urls.append(js_path)
-                            elif js_path.startswith("//"):
-                                js_urls.append("https:" + js_path)
-                            elif js_path.startswith("/"):
-                                from urllib.parse import urljoin
-                                js_urls.append(urljoin(f"https://www.{domain}/", js_path))
-                            else:
-                                js_urls.append(js_path)
+                elif resp.status_code in (403, 429, 503):
+                    fallback_triggered = True
         except Exception:
+            fallback_triggered = True
+
+        if fallback_triggered or not html:
             html = self._get_wayback_page(domain)
             if html:
+                fallback_triggered = True
                 js_pattern = r'(?:src|href)=["\']([^"\']*\.js[^"\']*)["\']'
                 for match in re.finditer(js_pattern, html, re.IGNORECASE):
                     js_path = match.group(1)
@@ -171,7 +168,7 @@ class JSSecretScanner:
                 seen.add(url)
                 unique_js_urls.append(url)
 
-        with httpx.Client(timeout=self.timeout, follow_redirects=True, verify=False, headers=HEADERS) as client:
+        with httpx.Client(timeout=self.timeout, follow_redirects=True, verify=self.verify_ssl, headers=HEADERS) as client:
             for url in unique_js_urls[:20]:
                 try:
                     resp = client.get(url)
@@ -207,5 +204,6 @@ class JSSecretScanner:
         for pattern in ENDPOINT_PATTERNS:
             for match in re.finditer(pattern, content):
                 endpoint = match.group(1) if match.lastindex else match.group(0)
-                if endpoint and len(endpoint) > 5 and endpoint not in result.endpoints:
+                if endpoint and len(endpoint) > 5 and endpoint not in result._endpoint_set:
+                    result._endpoint_set.add(endpoint)
                     result.endpoints.append(endpoint)

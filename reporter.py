@@ -2,6 +2,9 @@
 Reporter Module - Generates reports from findings
 """
 import json
+import os
+import re
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from analyzer import Finding, Analyzer
@@ -11,8 +14,21 @@ from config import RESULTS_DIR
 class Reporter:
     def __init__(self, analyzer: Analyzer, target: str):
         self.analyzer = analyzer
-        self.target = target
+        self.target = re.sub(r'[^a-zA-Z0-9._-]', '_', target)
         self.timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    def _atomic_write(self, filepath: Path, content: str):
+        fd, tmp_path = tempfile.mkstemp(dir=str(filepath.parent), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(content)
+            os.replace(tmp_path, filepath)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
 
     def save_json(self) -> Path:
         RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -40,8 +56,7 @@ class Reporter:
             ],
         }
 
-        with open(filename, "w") as f:
-            json.dump(report, f, indent=2)
+        self._atomic_write(filename, json.dumps(report, indent=2, ensure_ascii=False))
         return filename
 
     def save_markdown(self) -> Path:
@@ -82,8 +97,7 @@ class Reporter:
                     lines.append(f"- **References:** {', '.join(f.references[:5])}")
                 lines.append("")
 
-        with open(filename, "w") as f:
-            f.write("\n".join(lines))
+        self._atomic_write(filename, "\n".join(lines))
         return filename
 
     def print_summary(self) -> str:

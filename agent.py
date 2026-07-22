@@ -1,7 +1,9 @@
 """
 BugHunter Agent - Autonomous vulnerability hunting agent
 """
+import dataclasses
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -210,9 +212,11 @@ class BugHunterAgent:
 
     def _add_message(self, role: str, content: str):
         self.conversation.append({"role": role, "content": content})
+        if len(self.conversation) > 20:
+            self.conversation = self.conversation[-20:]
 
     def _get_messages(self) -> list[dict]:
-        return [{"role": "system", "content": SYSTEM_PROMPT}] + self.conversation
+        return [{"role": "system", "content": SYSTEM_PROMPT}] + self.conversation[-10:]
 
     def _get_full_context(self) -> str:
         context_parts = []
@@ -235,7 +239,8 @@ class BugHunterAgent:
             context_parts.append(f"Tools already ran this session: {', '.join(self.tools_ran_this_session)}")
 
         if self.scan_results:
-            self.analyzer.analyze_all(self.scan_results)
+            if not self.analyzer.findings:
+                self.analyzer.analyze_all(self.scan_results)
             analyzer_context = self.analyzer.get_context_for_llm()
             if analyzer_context and analyzer_context != "No findings yet.":
                 context_parts.append(analyzer_context)
@@ -243,7 +248,7 @@ class BugHunterAgent:
         context = "\n".join(context_parts) if context_parts else ""
 
         if len(context) > 4000:
-            context = context[:4000] + "\n\n[Context truncated]"
+            context = context.encode("utf-8", "ignore")[:4000].decode("utf-8", "ignore").rstrip() + "\n\n[Context truncated]"
 
         return context
 
@@ -331,12 +336,14 @@ class BugHunterAgent:
         elif tool == "subfinder_all":
             return self.subfinder.enumerate_all_sources(self.target)
         elif tool == "waf":
-            result = ScanResult(tool="waf_detect", target=self.target, command="waf_detect",
-                                output=json.dumps({"waf": self.waf_result.__dict__}) if self.waf_result else "",
-                                raw_output="", duration=0, success=True,
-                                parsed_data={"waf": self.waf_result.__dict__} if self.waf_result else {})
-            return result
-        elif tool in ("ct", "cert Transparency"):
+            waf_dict = dataclasses.asdict(self.waf_result) if self.waf_result else {}
+            return ScanResult(
+                tool="waf_detect", target=self.target, command="waf_detect",
+                output=json.dumps({"waf": waf_dict}) if waf_dict else "",
+                raw_output="", duration=0, success=True,
+                parsed_data={"waf": waf_dict} if waf_dict else {},
+            )
+        elif tool == "ct":
             ct_result, ct_subs = self.ct_scanner.scan(extra or self.target)
             return ScanResult(
                 tool="ct", target=extra or self.target, command=f"ct {extra or self.target}",
@@ -347,11 +354,12 @@ class BugHunterAgent:
         elif tool in ("dns", "dns_enum"):
             dns_result = self.dns_scanner.scan(extra or self.target)
             zone_transfer, zone_data = self.dns_scanner.zone_transfer(extra or self.target)
+            dns_dict = dataclasses.asdict(dns_result)
             return ScanResult(
                 tool="dns", target=extra or self.target, command=f"dns {extra or self.target}",
-                output=json.dumps(dns_result.__dict__, default=str),
+                output=json.dumps(dns_dict, default=str),
                 raw_output="", duration=0, success=True,
-                parsed_data={"dns": dns_result.__dict__, "zone_transfer": zone_transfer},
+                parsed_data={"dns": dns_dict, "zone_transfer": zone_transfer},
             )
         elif tool in ("wayback", "wayback_machine"):
             wb_result = self.wayback_scanner.scan(extra or self.target)
@@ -502,6 +510,8 @@ class BugHunterAgent:
         self.active_profile = get_profile(profile_name)
         self.live_check = live_check
         self.tools_ran_this_session = []
+        self.scan_results = []
+        self.analyzer.findings = []
 
         self.memory.start_session(target, profile_name)
 
@@ -527,17 +537,22 @@ class BugHunterAgent:
 
         console.print("\n[bold]Phase 1: Subdomain Enumeration[/]")
         sub_args = self.active_profile.subfinder_args
-        sub_result = self.subfinder.enumerate_all_sources(target, extra_args=sub_args)
-        if sub_result.success:
-            self.scan_results.append(sub_result)
-            self.tools_ran_this_session.append("subfinder")
-            self.memory.record_tool_run("subfinder")
-            sub_count = sub_result.parsed_data.get("total_found", 0)
-            console.print(f"  [green]Found {sub_count} subdomains[/]")
+        sub_count = 0
+        sub_result = None
+        try:
+            sub_result = self.subfinder.enumerate_all_sources(target, extra_args=sub_args)
+            if sub_result.success:
+                self.scan_results.append(sub_result)
+                self.tools_ran_this_session.append("subfinder")
+                self.memory.record_tool_run("subfinder")
+                sub_count = sub_result.parsed_data.get("total_found", 0)
+                console.print(f"  [green]Found {sub_count} subdomains[/]")
+        except Exception as e:
+            console.print(f"  [yellow]Subdomain enumeration failed: {e}[/]")
 
         console.print("\n[bold]Phase 2: Web Probing & Live Check[/]")
         targets_to_probe = [target]
-        if sub_result.success and sub_result.parsed_data.get("subdomains"):
+        if sub_result is not None and sub_result.success and sub_result.parsed_data.get("subdomains"):
             for sub in sub_result.parsed_data["subdomains"][:50]:
                 host = sub.get("host", "")
                 if host:
@@ -545,10 +560,18 @@ class BugHunterAgent:
 
         console.print(f"  [dim]Probing {len(targets_to_probe)} targets for live status...[/]")
         probe_targets = "\n".join(targets_to_probe)
-        probe_file = Path("/tmp/bughunter_targets.txt")
-        probe_file.write_text(probe_targets)
-        httpx_args = self.active_profile.httpx_args
-        httpx_result = self.httpx.probe_list(str(probe_file), extra_args=httpx_args)
+        import tempfile
+        probe_fd, probe_path = tempfile.mkstemp(prefix="bughunter_targets_", suffix=".txt")
+        try:
+            with os.fdopen(probe_fd, "w") as f:
+                f.write(probe_targets)
+            httpx_args = self.active_profile.httpx_args
+            httpx_result = self.httpx.probe_list(probe_path, extra_args=httpx_args)
+        finally:
+            try:
+                os.unlink(probe_path)
+            except OSError:
+                pass
         live_hosts = []
         if httpx_result.success:
             if waf_result.detected:
@@ -737,7 +760,7 @@ class BugHunterAgent:
         context = self.analyzer.get_context_for_llm()
 
         if len(context) > 4000:
-            context = context[:4000] + "\n\n[Context truncated]"
+            context = context.encode("utf-8", "ignore")[:4000].decode("utf-8", "ignore").rstrip() + "\n\n[Context truncated]"
 
         analysis_prompt = ANALYSIS_PROMPT.format(
             target=target,

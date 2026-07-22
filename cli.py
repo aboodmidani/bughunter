@@ -6,6 +6,9 @@ import sys
 import os
 import signal
 import json
+import shlex
+import dataclasses
+import importlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from rich.console import Console
@@ -239,8 +242,44 @@ def dispatch_command(agent: BugHunterAgent, cmd: str, args: str, user_input: str
         else:
             cmd_model_test(agent)
     else:
-        cmd_chat(agent, user_input or f"{cmd} {args}".strip())
+        console.print(f"[yellow]Unknown command: {cmd}. Type 'help' for available commands.[/]")
     return "ok"
+
+
+def _parse_target_and_flags(args: str) -> tuple[str, str]:
+    """Extract target (first non-flag token) + remaining flags using shlex.
+
+    `nmap -sV -p 80 example.com` → ('example.com', '-sV -p 80')
+    `nmap example.com -sV` → ('example.com', '-sV')
+    `example.com` → ('example.com', '')
+
+    Flags that take a value (-p, -t, --threads, --timeout): next token is the value.
+    """
+    try:
+        parts = shlex.split(args)
+    except ValueError:
+        parts = args.split()
+
+    flags_with_value = {
+        "-p", "-t", "-u", "-l", "-severity", "-tags",
+        "--threads", "--timeout", "--delay",
+        "-threads", "-timeout", "-delay",
+    }
+    target = ""
+    flags = []
+    skip_next = False
+    for p in parts:
+        if skip_next:
+            flags.append(p)
+            skip_next = False
+            continue
+        if not target and not p.startswith("-"):
+            target = p
+        else:
+            flags.append(p)
+            if p in flags_with_value:
+                skip_next = True
+    return target, " ".join(flags)
 
 
 def cmd_scan(agent: BugHunterAgent, args: str):
@@ -254,10 +293,6 @@ def cmd_scan(agent: BugHunterAgent, args: str):
             console.print("[red]No target specified. Usage: scan <target> --profile stealth[/]")
             return
         live_check = parsed["flags"].get("live", True)
-        if "threads" in parsed["flags"]:
-            agent.config.scanner.concurrent_scans = parsed["flags"]["threads"]
-        if "timeout" in parsed["flags"]:
-            agent.config.scanner.scan_timeout = parsed["flags"]["timeout"]
         agent.start_scan(target, profile_name=parsed["profile"], live_check=live_check)
     except KeyboardInterrupt:
         console.print("\n[yellow]Scan interrupted by user.[/]")
@@ -287,6 +322,7 @@ def cmd_shell(agent: BugHunterAgent):
         try:
             user_input = Prompt.ask("[bold red]BugHunter:[/]")
         except (KeyboardInterrupt, EOFError):
+            agent.memory.save()
             console.print("\n[dim]Leaving session mode.[/]")
             break
 
@@ -308,7 +344,6 @@ def cmd_shell(agent: BugHunterAgent):
             agent.memory.save()
             console.print("[dim]Leaving session mode.[/]")
             break
-            cmd_chat(agent, user_input)
 
 
 def cmd_nmap(agent: BugHunterAgent, args: str):
@@ -316,8 +351,12 @@ def cmd_nmap(agent: BugHunterAgent, args: str):
         console.print("[red]Usage: nmap <target> [args][/]")
         return
     try:
+        target, extra = _parse_target_and_flags(args)
+        if not target:
+            console.print("[red]Usage: nmap <target> [flags][/]")
+            return
         with console.status("[bold cyan]Running nmap...[/]"):
-            result = agent.nmap.scan(args.split()[0], extra_args=" ".join(args.split()[1:]))
+            result = agent.nmap.scan(target, extra_args=extra)
         agent.scan_results.append(result)
         agent.analyzer.analyze_all(agent.scan_results)
         if result.success:
@@ -343,8 +382,12 @@ def cmd_nuclei(agent: BugHunterAgent, args: str):
         console.print("[red]Usage: nuclei <target> [args][/]")
         return
     try:
+        target, extra = _parse_target_and_flags(args)
+        if not target:
+            console.print("[red]No target specified.[/]")
+            return
         with console.status("[bold cyan]Running nuclei...[/]"):
-            result = agent.nuclei.scan(args.split()[0], extra_args=" ".join(args.split()[1:]))
+            result = agent.nuclei.scan(target, extra_args=extra)
         agent.scan_results.append(result)
         agent.analyzer.analyze_all(agent.scan_results)
         if result.success:
@@ -361,8 +404,12 @@ def cmd_httpx(agent: BugHunterAgent, args: str):
         console.print("[red]Usage: httpx <target> [args][/]")
         return
     try:
+        target, extra = _parse_target_and_flags(args)
+        if not target:
+            console.print("[red]No target specified.[/]")
+            return
         with console.status("[bold cyan]Running httpx...[/]"):
-            result = agent.httpx.probe(args.split()[0], extra_args=" ".join(args.split()[1:]))
+            result = agent.httpx.probe(target, extra_args=extra)
         agent.scan_results.append(result)
         agent.analyzer.analyze_all(agent.scan_results)
         if result.success:
@@ -401,7 +448,10 @@ def cmd_waf(agent: BugHunterAgent, args: str):
         console.print("[red]Usage: waf <target>[/]")
         return
     try:
+        import time
+        start = time.time()
         result = agent.waf.detect(args)
+        duration = time.time() - start
         agent.waf_result = result
         agent.target = args
         if result.detected:
@@ -420,8 +470,8 @@ def cmd_waf(agent: BugHunterAgent, args: str):
         scan_result = ScanResult(
             tool="waf_detect", target=args, command=f"waf {args}",
             output=f"WAF: {result.waf_name}" if result.detected else "No WAF",
-            raw_output="", duration=0, success=True,
-            parsed_data={"waf": result.__dict__},
+            raw_output="", duration=duration, success=True,
+            parsed_data={"waf": dataclasses.asdict(result)},
         )
         agent.scan_results.append(scan_result)
         agent.analyzer.analyze_all(agent.scan_results)
@@ -494,9 +544,9 @@ def cmd_dns(agent: BugHunterAgent, args: str):
 
         scan_result = ScanResult(
             tool="dns", target=args, command=f"dns {args}",
-            output=json.dumps(result.__dict__, default=str),
+            output=json.dumps(dataclasses.asdict(result), default=str),
             raw_output="", duration=0, success=True,
-            parsed_data={"dns": result.__dict__, "zone_transfer": zone_transfer},
+            parsed_data={"dns": dataclasses.asdict(result), "zone_transfer": zone_transfer},
         )
         agent.scan_results.append(scan_result)
         agent.analyzer.analyze_all(agent.scan_results)
@@ -666,7 +716,7 @@ def cmd_bypass(agent: BugHunterAgent, args: str):
                 status = "[green]PASS[/]" if r.success else "[red]BLOCK[/]"
                 console.print(f"  {status} [{r.status_code}] {r.technique}")
 
-        scan_result = SR(
+        scan_result = ScanResult(
             tool="waf_bypass", target=args, command=f"bypass {args}",
             output=f"Tried {result.techniques_tried}, {result.techniques_succeeded} succeeded",
             raw_output="", duration=0, success=True,
@@ -777,12 +827,16 @@ def cmd_nuclei_type(agent: BugHunterAgent, scan_type: str, args: str):
         console.print(f"[red]Usage: {scan_type} <target>[/]")
         return
     try:
+        target, extra = _parse_target_and_flags(args)
+        if not target:
+            console.print("[red]No target specified.[/]")
+            return
         with console.status(f"[bold cyan]Running nuclei {scan_type} scan...[/]"):
             method = getattr(agent.nuclei, f"{scan_type}_scan", None)
             if method:
-                result = method(args)
+                result = method(target)
             else:
-                result = agent.nuclei.scan(args)
+                result = agent.nuclei.scan(target, extra_args=extra)
         agent.scan_results.append(result)
         agent.analyzer.analyze_all(agent.scan_results)
         if result.success:
@@ -949,6 +1003,8 @@ def main():
 
     console.print("[bold green]Testing LLM connection...[/]")
     agent = BugHunterAgent(config)
+    global _agent
+    _agent = agent
     try:
         ok, msg = agent.llm.test_connection()
         if ok:

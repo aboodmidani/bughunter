@@ -88,20 +88,26 @@ class BugHunterConfig:
         RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
         if CONFIG_FILE.exists():
-            with open(CONFIG_FILE) as f:
-                data = json.load(f)
+            try:
+                with open(CONFIG_FILE) as f:
+                    data = json.load(f)
+            except (json.JSONDecodeError, OSError):
+                data = {}
             cfg = cls()
             for section_name, section in [("llm", cfg.llm), ("scanner", cfg.scanner), ("agent", cfg.agent)]:
                 if section_name in data:
                     for k, v in data[section_name].items():
                         if hasattr(section, k):
                             current = getattr(section, k)
-                            if isinstance(current, int) and not isinstance(current, bool):
-                                v = int(v)
-                            elif isinstance(current, float):
-                                v = float(v)
-                            elif isinstance(current, bool):
-                                v = bool(v)
+                            try:
+                                if isinstance(current, int) and not isinstance(current, bool):
+                                    v = int(v)
+                                elif isinstance(current, float):
+                                    v = float(v)
+                                elif isinstance(current, bool):
+                                    v = v if isinstance(v, bool) else str(v).lower() in ("true", "1", "yes", "on")
+                            except (ValueError, TypeError):
+                                pass
                             setattr(section, k, v)
             return cfg
 
@@ -115,12 +121,19 @@ class BugHunterConfig:
     def save(self):
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         config_path = CONFIG_DIR / "config.json"
-        with open(config_path, "w") as f:
-            json.dump(asdict(self), f, indent=2)
+        import tempfile
+        fd, tmp_path = tempfile.mkstemp(dir=str(CONFIG_DIR), suffix=".tmp")
         try:
-            os.chmod(config_path, 0o600)
-        except OSError:
-            pass
+            with os.fdopen(fd, "w") as f:
+                json.dump(asdict(self), f, indent=2)
+            os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, config_path)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
 
     def validate(self) -> list[str]:
         errors = []

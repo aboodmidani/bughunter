@@ -40,10 +40,15 @@ class Analyzer:
 
         findings = []
         for vuln in result.parsed_data.get("vulnerabilities", []):
-            score = SEVERITY_SCORES.get("high", 8)
+            severity = "high"
+            if "CVE-" in vuln:
+                severity = "high"
+            elif "EXPLOIT" in vuln:
+                severity = "critical"
+            score = SEVERITY_SCORES.get(severity, 8)
             findings.append(Finding(
                 title="Nmap Script Vulnerability",
-                severity="high",
+                severity=severity,
                 score=score,
                 description=vuln,
                 target=result.target,
@@ -141,6 +146,8 @@ class Analyzer:
             try:
                 finding = json.loads(line)
                 severity = finding.get("info", {}).get("severity", "unknown")
+                if not isinstance(severity, str):
+                    severity = "unknown"
                 findings.append(Finding(
                     title=finding.get("info", {}).get("name", "Nuclei Finding"),
                     severity=severity,
@@ -150,7 +157,7 @@ class Analyzer:
                     evidence=f"Template: {finding.get('template-id', 'N/A')}",
                     tool="nuclei_bypass",
                 ))
-            except (json.JSONDecodeError, AttributeError):
+            except (json.JSONDecodeError, AttributeError, TypeError):
                 continue
         return findings
 
@@ -356,13 +363,16 @@ class Analyzer:
         findings = []
         waf_data = result.parsed_data.get("waf", {})
         if waf_data.get("detected"):
+            evidence = waf_data.get("evidence", [])
+            if isinstance(evidence, list):
+                evidence = ", ".join(str(e) for e in evidence)
             findings.append(Finding(
                 title=f"WAF Detected: {waf_data.get('waf_name', 'Unknown')}",
                 severity="info",
                 score=1,
                 description=f"WAF detected with {waf_data.get('confidence', 'unknown')} confidence",
                 target=result.target,
-                evidence=f"Evidence: {', '.join(waf_data.get('evidence', []))}",
+                evidence=f"Evidence: {evidence}",
                 tool="waf_detect",
             ))
         return findings
@@ -455,8 +465,11 @@ class Analyzer:
         return findings
 
     def analyze_all(self, results: list[ScanResult]) -> list[Finding]:
-        all_findings = []
+        all_findings = list(self.findings)
         seen = set()
+        for f in self.findings:
+            seen.add(f"{f.tool}:{f.target}:{f.title}")
+
         for result in results:
             if not result.success:
                 continue
@@ -467,40 +480,47 @@ class Analyzer:
             seen.add(result_id)
 
             tool = result.tool.lower()
+            new_findings = []
             if "nuclei_bypass" in tool:
-                all_findings.extend(self.analyze_nuclei_bypass(result))
+                new_findings = self.analyze_nuclei_bypass(result)
             elif "nuclei" in tool:
-                all_findings.extend(self.analyze_nuclei(result))
+                new_findings = self.analyze_nuclei(result)
             elif "waf_bypass" in tool:
-                all_findings.extend(self.analyze_bypass(result))
+                new_findings = self.analyze_bypass(result)
             elif "waf" in tool:
-                all_findings.extend(self.analyze_waf(result))
+                new_findings = self.analyze_waf(result)
             elif "nmap" in tool:
-                all_findings.extend(self.analyze_nmap(result))
+                new_findings = self.analyze_nmap(result)
             elif "httpx" in tool:
-                all_findings.extend(self.analyze_httpx(result))
+                new_findings = self.analyze_httpx(result)
             elif "subfinder" in tool:
-                all_findings.extend(self.analyze_subdomains(result))
+                new_findings = self.analyze_subdomains(result)
             elif "wayback" in tool:
-                all_findings.extend(self.analyze_wayback(result))
+                new_findings = self.analyze_wayback(result)
             elif "ct" in tool:
-                all_findings.extend(self.analyze_ct(result))
+                new_findings = self.analyze_ct(result)
             elif "dns" in tool:
-                all_findings.extend(self.analyze_dns(result))
+                new_findings = self.analyze_dns(result)
             elif "github" in tool:
-                all_findings.extend(self.analyze_github(result))
+                new_findings = self.analyze_github(result)
             elif "js" in tool:
-                all_findings.extend(self.analyze_js(result))
+                new_findings = self.analyze_js(result)
             elif "cloud" in tool:
-                all_findings.extend(self.analyze_cloud(result))
+                new_findings = self.analyze_cloud(result)
             elif "bypass" in tool:
-                all_findings.extend(self.analyze_bypass(result))
+                new_findings = self.analyze_bypass(result)
             elif "adaptive" in tool:
-                all_findings.extend(self.analyze_adaptive(result))
+                new_findings = self.analyze_adaptive(result)
             elif "workflow" in tool:
-                all_findings.extend(self.analyze_workflow(result))
+                new_findings = self.analyze_workflow(result)
             elif "advanced_recon" in tool:
-                all_findings.extend(self.analyze_advanced_recon(result))
+                new_findings = self.analyze_advanced_recon(result)
+
+            for f in new_findings:
+                fkey = f"{f.tool}:{f.target}:{f.title}"
+                if fkey not in seen:
+                    all_findings.append(f)
+                    seen.add(fkey)
 
         all_findings.sort(key=lambda f: f.score, reverse=True)
         self.findings = all_findings

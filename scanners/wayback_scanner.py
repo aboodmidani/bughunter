@@ -13,23 +13,42 @@ from dataclasses import dataclass, field
 class WaybackResult:
     urls: list[str] = field(default_factory=list)
     interesting_urls: list[str] = field(default_factory=list)
+    critical_urls: list[str] = field(default_factory=list)
+    high_urls: list[str] = field(default_factory=list)
+    medium_urls: list[str] = field(default_factory=list)
     total_found: int = 0
     patterns: dict = field(default_factory=dict)
 
 
-INTERESTING_PATTERNS = [
+HIGH_SEVERITY_PATTERNS = [
+    ".env", ".git/config", "git/config", ".htaccess", "web.config",
+    ".sql", "backup.sql", "dump.sql", "database.sql",
+    "id_rsa", "id_dsa", ".ssh", "authorized_keys",
+    "credentials", ".netrc", ".git-credentials",
+    "wp-config", "config.bak",
+]
+
+MEDIUM_SEVERITY_PATTERNS = [
     "admin", "login", "dashboard", "panel", "console", "debug",
-    "api", "graphql", "swagger", "api-docs", "api/v1", "api/v2",
-    "backup", "bak", "old", "new", "test", "staging", "dev",
-    ".env", "config", "database", "db", "sql", "dump",
-    ".git", ".svn", ".htaccess", "web.config",
-    "robots.txt", "sitemap.xml", ".well-known",
+    "backup", "bak", "old", "test", "staging", "dev",
+    ".bak", "config", "database", "db",
+    ".svn", ".svn/entries", "wc.db",
     "upload", "uploads", "file", "files", "download",
     "wp-admin", "wp-login", "wp-content", "wp-includes",
+    "shell", "cmd", "exec", "system",
+    "cgi-bin", "actuator", "phpinfo",
+]
+
+CRITICAL_SEVERITY_PATTERNS = [
+    ".env", ".git/config", "id_rsa", ".ssh", "credentials",
+    "private_key", "backup.sql", ".netrc",
+    "wp-config.php", "wp-config.php.bak",
+]
+
+LOW_SEVERITY_PATTERNS = [
+    "api/v1", "api/v2", "graphql", "swagger", "api-docs",
+    "robots.txt", "sitemap.xml", ".well-known",
     ".php", ".asp", ".aspx", ".jsp", ".cgi",
-    "cgi-bin", "shell", "cmd", "exec", "system",
-    "backup.sql", "database.sql", "dump.sql",
-    "id_rsa", "id_dsa", ".ssh", "authorized_keys",
 ]
 
 HEADERS = {
@@ -39,11 +58,12 @@ HEADERS = {
 
 
 class WaybackScanner:
-    def __init__(self, timeout: int = 60):
+    def __init__(self, timeout: int = 60, max_urls: int = 10000):
         self.timeout = timeout
+        self.max_urls = max_urls
 
     def _try_cdx_api(self, domain: str) -> list[str]:
-        url = f"https://web.archive.org/cdx/search/cdx?url={domain}/*&output=json&fl=original&collapse=urlkey&limit=2000"
+        url = f"https://web.archive.org/cdx/search/cdx?url={domain}/*&output=json&fl=original&collapse=urlkey&limit={self.max_urls}"
 
         for attempt in range(2):
             try:
@@ -76,10 +96,12 @@ class WaybackScanner:
         return []
 
     def _try_web_fallback(self, domain: str) -> list[str]:
+        import datetime
+        current_year = datetime.datetime.now().year
         urls = []
         for prefix in [f"https://www.{domain}", f"https://{domain}"]:
             try:
-                wayback_url = f"https://web.archive.org/web/2024/{prefix}/"
+                wayback_url = f"https://web.archive.org/web/{current_year}/{prefix}/"
                 with httpx.Client(timeout=20, follow_redirects=True, headers=HEADERS) as client:
                     resp = client.get(wayback_url)
                     if resp.status_code == 200:
@@ -111,13 +133,29 @@ class WaybackScanner:
 
         for url in result.urls:
             url_lower = url.lower()
-            for pattern in INTERESTING_PATTERNS:
-                if pattern in url_lower:
-                    result.interesting_urls.append(url)
-                    if pattern not in result.patterns:
-                        result.patterns[pattern] = 0
-                    result.patterns[pattern] += 1
-                    break
+
+            is_critical = any(p in url_lower for p in CRITICAL_SEVERITY_PATTERNS)
+            is_high = any(p in url_lower for p in HIGH_SEVERITY_PATTERNS)
+            is_medium = any(p in url_lower for p in MEDIUM_SEVERITY_PATTERNS)
+            is_low = any(p in url_lower for p in LOW_SEVERITY_PATTERNS)
+
+            if is_critical:
+                result.critical_urls.append(url)
+                result.interesting_urls.append(url)
+            elif is_high:
+                result.high_urls.append(url)
+                result.interesting_urls.append(url)
+            elif is_medium:
+                result.medium_urls.append(url)
+                result.interesting_urls.append(url)
+            elif is_low:
+                result.interesting_urls.append(url)
+
+            for pattern_set in [HIGH_SEVERITY_PATTERNS, MEDIUM_SEVERITY_PATTERNS, LOW_SEVERITY_PATTERNS]:
+                for pattern in pattern_set[:20]:
+                    if pattern in url_lower:
+                        result.patterns[pattern] = result.patterns.get(pattern, 0) + 1
+                        break
 
         result.total_found = len(result.urls)
         return result
